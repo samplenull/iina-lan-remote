@@ -2,11 +2,17 @@ const { core, mpv, playlist, event, file, console, utils } = iina;
 const id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
 const prefix = "@tmp/lanremote-player-" + id;
 let generation = 0, ready = false, registered = false, timer, lastRequest = "", focused = 0, lastLease = 0;
-let mediaTitle = "";
+let mediaTitle = "", playing = false, lastPlaybackCheck = 0;
+function isPlaying() {
+  try { return ready && !mpv.getFlag("idle-active") && !mpv.getFlag("pause"); }
+  catch (_) { return false; }
+}
 function register(preferred) {
   if (!registered) return;
   if (preferred || !focused) focused = Date.now();
-  file.write(prefix + ".lease.json", JSON.stringify({ focused, title: mediaTitle, loading: !ready }));
+  playing = isPlaying();
+  lastPlaybackCheck = Date.now();
+  file.write(prefix + ".lease.json", JSON.stringify({ focused, title: mediaTitle, loading: !ready, playing }));
   lastLease = Date.now();
 }
 function ensureTimer() {
@@ -110,7 +116,12 @@ function execute(request) {
 function tick() {
   if (!registered) return;
   try {
-    if (Date.now() - lastLease > 5000) register(false);
+    const now = Date.now();
+    if (now - lastLease > 5000) register(false);
+    else if (now - lastPlaybackCheck >= 1000) {
+      lastPlaybackCheck = now;
+      if (isPlaying() !== playing) register(false);
+    }
     const requestPath = prefix + ".request.json";
     if (!file.exists(requestPath)) return;
     const request = JSON.parse(file.read(requestPath, {}));

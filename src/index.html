@@ -12,16 +12,16 @@
 :root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#101114;color:#f5f5f7;font-size:16px;--muted:#a4a6af;--accent:#a8bcff;--surface:#1c1e24}
 *{box-sizing:border-box}
 body{margin:0;min-height:100dvh;padding:max(env(safe-area-inset-top),18px) max(env(safe-area-inset-right),18px) max(env(safe-area-inset-bottom),16px) max(env(safe-area-inset-left),18px)}
-main{max-width:480px;min-height:calc(100dvh - max(env(safe-area-inset-top),18px) - max(env(safe-area-inset-bottom),16px));margin:auto;display:flex;flex-direction:column;gap:14px}
-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:3px 2px 1px}
+main{max-width:480px;height:calc(100dvh - max(env(safe-area-inset-top),18px) - max(env(safe-area-inset-bottom),16px));min-height:min-content;margin:auto;display:flex;flex-direction:column;gap:14px}
+header{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:3px 2px 1px}
 h1{font-size:17px;letter-spacing:-.25px;margin:0;font-weight:650}
 .status{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;white-space:nowrap}.dot{width:7px;height:7px;border-radius:50%;background:#71727a}.status[data-live=true] .dot{background:#69dca5}
-.preview-area{flex:1 0 auto;min-height:0;display:grid;place-items:center}
-.hero{position:relative;isolation:isolate;overflow:hidden;border-radius:19px;aspect-ratio:16/9;width:100%;background:#101114}
-.hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}.hero.has-frame img{display:block}
+.preview-area{flex:1 1 0px;min-height:100px;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center}
+.hero{position:relative;isolation:isolate;overflow:hidden;border-radius:19px;width:100%;height:100%;max-height:480px;background:#101114}
+.hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;image-rendering:auto;display:none}.hero.has-frame img{display:block}
 #title{font-size:16px;font-weight:650;line-height:1.36;letter-spacing:-.24px;overflow-wrap:anywhere;margin:0 2px 4px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:#f5f5f7}
-.player-picker{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px}.player-picker[hidden]{display:none}.player-picker label{font-size:12px;color:var(--muted)}.player-picker select{min-height:40px;width:100%;font-size:13px;padding:0 10px;text-overflow:ellipsis;border:1px solid #292d37;border-radius:11px}
-.panel{display:flex;flex-direction:column;gap:17px}
+.player-picker{flex:none;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px}.player-picker[hidden]{display:none}.player-picker label{font-size:12px;color:var(--muted)}.player-picker select{min-height:40px;width:100%;font-size:13px;padding:0 10px;text-overflow:ellipsis;border:1px solid #292d37;border-radius:11px}
+.panel{flex:none;display:flex;flex-direction:column;gap:17px}
 .time{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px;padding:0 3px}
 input[type=range]{--progress:0%;appearance:none;-webkit-appearance:none;background:transparent;width:100%;height:42px;margin:0;touch-action:pan-y;display:block;outline-offset:3px}
 input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:99px;background:linear-gradient(to right,var(--accent) 0%,var(--accent) var(--progress),#343741 var(--progress),#343741 100%)}
@@ -42,7 +42,7 @@ button svg{width:25px;height:25px;display:block}
 .tracks{display:grid;gap:11px}.track{display:grid;grid-template-columns:82px minmax(0,1fr);gap:12px;align-items:center}.track label{font-size:13px;color:var(--muted);font-weight:550}
 .track select{width:100%;padding:0 12px;text-overflow:ellipsis;min-height:48px;font-size:15px;background:var(--surface);border:1px solid #2a2d36;border-radius:12px}
 #message{font-size:12px;color:#ffbd9b;margin:0;overflow-wrap:anywhere}#message:empty{display:none}
-@media(max-height:690px){main{gap:9px}.panel{gap:12px}.hero{aspect-ratio:2/1}.controls button{height:56px}.controls .primary{height:66px}}
+@media(max-height:690px){main{gap:9px}.panel{gap:12px}.controls button{height:56px}.controls .primary{height:66px}}
 </style>
 </head>
 <body><main>
@@ -75,29 +75,35 @@ button svg{width:25px;height:25px;display:block}
 "use strict";
 const $=id=>document.getElementById(id);
 let state=null, busy=false, pollTimer, dragging=new Set(), tracksSignature="";
-let selectedPlayer=null, selectionRevision=0, playerSignature="", availablePlayers=[];
-try{selectedPlayer=localStorage.getItem("iinaRemotePlayer")||null}catch(_){}
+let selectedPlayer=null, manualPlayer=null, selectionRevision=0, playerSignature="", availablePlayers=[];
+try{selectedPlayer=localStorage.getItem("iinaRemotePlayer")||null;manualPlayer=localStorage.getItem("iinaRemoteManualPlayer")||null}catch(_){}
+function rememberManual(id){
+  manualPlayer=id;
+  try{if(id)localStorage.setItem("iinaRemoteManualPlayer",id);else localStorage.removeItem("iinaRemoteManualPlayer")}catch(_){}
+}
 function rememberPlayer(id){
   selectedPlayer=id;
   try{if(id)localStorage.setItem("iinaRemotePlayer",id);else localStorage.removeItem("iinaRemotePlayer")}catch(_){}
 }
 function renderDiscovery(result){
   availablePlayers=(result.players||[]).slice().sort((a,b)=>a.id.localeCompare(b.id));
+  if(manualPlayer&&!availablePlayers.some(p=>p.id===manualPlayer))rememberManual(null);
   rememberPlayer(result.player||null);
-  const signature=JSON.stringify(availablePlayers.map(p=>[p.id,p.title,p.loading]));
+  const signature=JSON.stringify(availablePlayers.map(p=>[p.id,p.title,p.loading,p.playing]));
   const picker=$("player");
   if(signature!==playerSignature){
     picker.replaceChildren();
+    picker.add(new Option("Automatic", ""));
     const labels=availablePlayers.map(p=>p.loading?"Loading…":(p.title||"Untitled"));
     availablePlayers.forEach((p,i)=>{
       const duplicate=labels.filter(label=>label===labels[i]).length>1;
-      picker.add(new Option(labels[i]+(duplicate?" · Window "+(i+1):""),p.id));
+      picker.add(new Option((p.playing?"▶  ":"")+labels[i]+(duplicate?" · Window "+(i+1):""),p.id));
     });
     playerSignature=signature;
   }
-  picker.value=selectedPlayer||"";
-  picker.disabled=availablePlayers.length<2;
-  $("player-picker").hidden=availablePlayers.length<2;
+  picker.value=manualPlayer||"";
+  picker.disabled=availablePlayers.length===0;
+  $("player-picker").hidden=availablePlayers.length<2&&!manualPlayer;
   render(result.state);
 }
 
@@ -137,10 +143,10 @@ function trackLabel(t){
 }
 function format(value){const s=Math.max(0,Math.floor(value||0));return (s>=3600?Math.floor(s/3600)+":"+String(Math.floor(s/60)%60).padStart(2,"0"):Math.floor(s/60))+":"+String(s%60).padStart(2,"0")}
 function showStatus(live, text){$("status").dataset.live=String(live);$("connection").textContent=text}
-async function api(action,value,session,player){
+async function api(action,value,session,player,manual){
   const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),5000);
   try{
-    const response=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json","X-IINA-Remote":"1"},body:JSON.stringify({action,value,session,player}),signal:controller.signal,cache:"no-store"});
+    const response=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json","X-IINA-Remote":"1"},body:JSON.stringify({action,value,session,player,manual}),signal:controller.signal,cache:"no-store"});
     const result=await response.json();
     if(!response.ok)throw Error(result.error||"Connection failed");
     return result;
@@ -184,7 +190,7 @@ async function poll(){
   if(busy||document.hidden)return;
   busy=true;
   const revision=selectionRevision;
-  try{const result=await api("state",undefined,undefined,selectedPlayer);if(revision===selectionRevision){if(result.state)renderDiscovery(result);else throw Error(result.error||"No state")}}
+  try{const result=await api("state",undefined,undefined,manualPlayer||selectedPlayer,!!manualPlayer||dragging.size>0);if(revision===selectionRevision){if(result.state)renderDiscovery(result);else throw Error(result.error||"No state")}}
   catch(e){if(revision===selectionRevision)offline()}
   finally{busy=false;schedule(revision!==selectionRevision?0:state?.active?900:1800);drain()}
 }
@@ -200,9 +206,11 @@ async function send(action,value){
 }
 function drain(){if(!queued)return;if(busy){setTimeout(drain,40);return}const q=queued;queued=null;if(state?.session===q.session&&q.revision===selectionRevision)send(q.action,q.value)}
 $("player").onchange=e=>{
-  if(e.target.value===selectedPlayer)return;
+  const target=e.target.value||null;
+  if(target===manualPlayer)return;
   selectionRevision++;
-  rememberPlayer(e.target.value);
+  rememberManual(target);
+  if(target)rememberPlayer(target);
   queued=null;
   $("message").textContent="";
   render({active:false});
@@ -216,9 +224,12 @@ $("mute").onclick=()=>send("mute");
 $("audio").onchange=e=>send("audio",Number(e.target.value));$("subtitle").onchange=e=>send("subtitle",Number(e.target.value));
 for(const id of ["seek","volume"]){
   const el=$(id);
-  el.addEventListener("input",()=>{dragging.add(id);fill(el);$(id==="seek"?"elapsed":"volume-value").textContent=id==="seek"?format(el.value):Math.round(el.value)+"%"});
-  el.addEventListener("change",()=>{const value=Number(el.value);dragging.delete(id);send(id,value)});
-  el.addEventListener("pointercancel",()=>{dragging.delete(id);if(state)render(state)});
+  let gestureSession=null, pointerActive=false;
+  el.addEventListener("pointerdown",()=>{pointerActive=true;gestureSession=state?.session||null;dragging.add(id)});
+  el.addEventListener("pointerup",()=>{pointerActive=false;setTimeout(()=>dragging.delete(id),0)});
+  el.addEventListener("input",()=>{if(!pointerActive&&!dragging.has(id))gestureSession=state?.session||null;dragging.add(id);fill(el);$(id==="seek"?"elapsed":"volume-value").textContent=id==="seek"?format(el.value):Math.round(el.value)+"%"});
+  el.addEventListener("change",()=>{const value=Number(el.value), session=gestureSession;gestureSession=null;dragging.delete(id);if(session===state?.session)send(id,value)});
+  el.addEventListener("pointercancel",()=>{gestureSession=null;pointerActive=false;dragging.delete(id);if(state)render(state)});
 }
 document.addEventListener("visibilitychange",()=>{if(document.hidden)clearTimeout(pollTimer);else schedule(0)});
 window.addEventListener("pageshow",()=>schedule(0));poll();

@@ -49,8 +49,19 @@ def list_players():
             player = path.name.removeprefix("lanremote-player-").removesuffix(".lease.json")
             title = lease.get("title")
             players.append({"id": player, "title": title if isinstance(title, str) else "",
-                            "loading": bool(lease.get("loading")), "focused": lease["focused"]})
+                            "loading": bool(lease.get("loading")), "playing": lease.get("playing") is True, "focused": lease["focused"]})
     return sorted(players, key=lambda p: (p["focused"], p["id"]), reverse=True)
+
+def choose_player(players, current, manual):
+    known = {p["id"] for p in players}
+    if manual and current in known:
+        return current
+    playing = [p["id"] for p in players if p["playing"]]
+    if playing:
+        return current if current in playing else playing[0]
+    if current in known:
+        return current
+    return players[0]["id"] if players else None
 
 def atomic_json(path, data):
     temp = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
@@ -71,9 +82,7 @@ def exchange(req):
         is_state = req["action"] == "state"
         if is_state:
             # Only discovery may select a fallback; playback commands never do.
-            selected = req.get("player")
-            if selected not in known:
-                selected = players[0]["id"] if players else None
+            selected = choose_player(players, req.get("player"), req.get("manual", False))
         else:
             session = req.get("session") or ""
             selected = session.partition(":")[0]
@@ -266,13 +275,16 @@ class Handler(BaseHTTPRequestHandler):
             player = req.get("player")
             if player is not None and (not isinstance(player, str) or not re.fullmatch(r"[a-z0-9-]{1,80}", player)):
                 raise ValueError()
+            manual = req.get("manual", player is not None)
+            if type(manual) is not bool:
+                raise ValueError()
             value = req.get("value")
             if action in ("seek", "skip", "volume", "audio", "subtitle") and (type(value) not in (int, float) or not -1e9 < value < 1e9):
                 raise ValueError()
         except (ValueError, TypeError, KeyError):
             return self.send(400, {"error":"Invalid command"})
         rid = uuid.uuid4().hex
-        req = {"id":rid,"action":action,"value":value,"session":req.get("session"),"player":player}
+        req = {"id":rid,"action":action,"value":value,"session":req.get("session"),"player":player,"manual":manual}
         status, result = exchange(req)
         return self.send(status, result)
 

@@ -38,7 +38,7 @@ async function main(){
  const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json","X-IINA-Remote":"1",Origin:"http://evil.example"},body:'{"action":"state"}'});assert.equal(response.status,403);
  assert.equal((await fetch("http://127.0.0.1:8765/bridge/poll")).status,404);
  assert.equal((await fetch(endpoint,{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:'{"action":"shell"}'})).status,400);
- const api=async(action,value,session,player)=>await(await fetch(endpoint,{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:JSON.stringify({action,value,session,player})})).json();
+ const api=async(action,value,session,player,manual)=>await(await fetch(endpoint,{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:JSON.stringify({action,value,session,player,manual})})).json();
  assert.equal((await api("state")).state.active,false);
  events["iina.file-loaded"]();
  const initial=await api("state");assert.equal(initial.state.title,"Example movie");assert.equal(initial.state.tracks.length,3);assert.equal(initial.state.maxVolume,200);
@@ -83,17 +83,47 @@ async function main(){
  const secondId=latest.player, secondSession=latest.state.session;
  assert.notEqual(firstId,secondId);assert.equal(latest.state.title,"Another movie");
  assert.equal(latest.players.length,2);
+ // Both playing: keep the current selection in automatic mode.
+ assert.equal((await api("state",undefined,undefined,firstId,false)).player,firstId);
  const pinned=await api("state",undefined,undefined,firstId);
  assert.equal(pinned.player,firstId);assert.equal(pinned.state.title,"Example movie");
  assert.equal((await api("pause",undefined,pinned.state.session,firstId)).accepted,true);
  assert.equal(props.pause,true);assert.equal(secondPaused,false);
+ // Automatic switches to the only playing window; manual stays on the paused one.
+ await waitFor(async()=> (await api("state",undefined,undefined,firstId,false)).player===secondId);
+ assert.equal((await api("state",undefined,undefined,firstId,true)).player,firstId);
  assert((await api("pause",undefined,pinned.state.session,secondId)).error);
  assert.equal(secondPaused,false);
  assert.equal((await api("pause",undefined,secondSession,secondId)).accepted,true);
  assert.equal(secondPaused,true);
+ await waitFor(async()=> (await api("state")).players.every(p=>!p.playing));
  events["iina.window-main.changed"](true);
  assert.equal((await api("state",undefined,undefined,secondId)).player,secondId);
  assert.equal((await api("state")).player,firstId);
+ assert.equal((await api("state",undefined,undefined,secondId,false)).player,secondId);
+ // Four contexts: paused, newly playing, and explicit selection all remain independent.
+ function extraPlayer(title, initiallyPaused){
+   const ev={};let paused=initiallyPaused;
+   const get=n=>n==="media-title"?title:n==="pause"?paused:prop(n);
+   run("main.js",{...mainAPI,core:{...mainAPI.core,pause:()=>paused=true,resume:()=>paused=false},
+     mpv:{...mainAPI.mpv,getString:get,getNumber:get,getFlag:n=>!!get(n)},
+     event:{on:(name,cb)=>ev[name]=cb}});
+   ev["iina.file-loaded"]();
+   return {events:ev,setPaused:v=>paused=v};
+ }
+ const third=extraPlayer("Third movie",true), fourth=extraPlayer("Fourth movie",false);
+ const auto=await api("state",undefined,undefined,firstId,false);
+ assert.equal(auto.players.length,4);assert.equal(auto.state.title,"Fourth movie");
+ assert.equal((await api("state",undefined,undefined,firstId,true)).player,firstId);
+ const thirdId=auto.players.find(p=>p.title==="Third movie").id;
+ const fourthId=auto.player;
+ third.setPaused(false);
+ await waitFor(async()=> (await api("state",undefined,undefined,fourthId,false)).players.filter(p=>p.playing).length===2);
+ assert.equal((await api("state",undefined,undefined,fourthId,false)).player,fourthId);
+ fourth.setPaused(true);
+ await waitFor(async()=> (await api("state",undefined,undefined,fourthId,false)).player===thirdId);
+ third.events["iina.window-will-close"]();fourth.events["iina.window-will-close"]();
+ assert.equal((await api("state",undefined,undefined,firstId,false)).player,firstId);
  await new Promise(r=>setTimeout(r,3100));
  assert.equal((await image(secondSession)).status,200);assert.equal(secondScreenshots,1);
  events["iina.file-started"]();
@@ -110,6 +140,6 @@ async function main(){
  assert.equal(fallback.player,secondId);assert.equal(fallback.players.length,1);
  secondEvents["iina.window-will-close"]();
  assert.equal((await api("state")).state.active,false);
- console.log("PASS: file bridge without iina.http or global messages, HTTP restrictions, HTML served and script parses, preview JPEG and cache, literal track titles, all commands, stale sessions, isolated window selection, preview routing, loading and close fallback");
+ console.log("PASS: file bridge without iina.http or global messages, HTTP restrictions, HTML served and script parses, preview JPEG and cache, literal track titles, all commands, stale sessions, four-window automatic/manual selection, preview routing, loading and close fallback");
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{closed=true;if(proc)proc.kill();setTimeout(()=>{fs.rmSync(tmp,{recursive:true,force:true});process.exit(process.exitCode||0)},100)});
