@@ -27,7 +27,7 @@ const file={exists:p=>p.endsWith("/python3")||fs.existsSync(filePath(p)),read:p=
 const timer=(fn,ms)=>setTimeout(()=>{if(!closed)fn()},ms);
 const interval=(fn,ms)=>setInterval(()=>{if(!closed)fn()},ms);
 let screenshots=0;
-const mainAPI={file,console,utils:{resolvePath:filePath},core:{window:{loaded:true},audio,subtitle,pause:()=>props.pause=true,resume:()=>props.pause=false,seekTo:v=>props["time-pos"]=v,seek:v=>props["time-pos"]+=v},mpv:{getNumber:prop,getString:prop,getFlag:n=>!!prop(n),command:(name,args)=>{assert.equal(name,"screenshot-to-file");assert.equal(args[1],"video");assert(args[0].startsWith(tmp));screenshots++;fs.writeFileSync(args[0],Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDl6KKK9Q4D/9k=","base64"));}},playlist:{playPrevious:()=>props["playlist-pos"]--,playNext:()=>props["playlist-pos"]++},event:{on:(name,cb)=>events[name]=cb}};
+const mainAPI={file,console,utils:{resolvePath:filePath},core:{window:{loaded:true,fullscreen:false},audio,subtitle,pause:()=>props.pause=true,resume:()=>props.pause=false,seekTo:v=>props["time-pos"]=v,seek:v=>props["time-pos"]+=v},mpv:{getNumber:prop,getString:prop,getFlag:n=>!!prop(n),command:(name,args)=>{assert.equal(name,"screenshot-to-file");assert.equal(args[1],"video");assert(args[0].startsWith(tmp));screenshots++;fs.writeFileSync(args[0],Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDl6KKK9Q4D/9k=","base64"));}},playlist:{playPrevious:()=>props["playlist-pos"]--,playNext:()=>props["playlist-pos"]++},event:{on:(name,cb)=>events[name]=cb}};
 const globalAPI={file,utils:{open(){},exec(exe,args,cwd){if(exe.includes("scutil"))return Promise.resolve({status:0,stdout:"test-mac\n"});assert.equal(cwd,"@tmp/");return new Promise((resolve,reject)=>{proc=spawn("python3",args,{cwd:tmp,stdio:["ignore","pipe","pipe"]});let stderr="";proc.stderr.on("data",v=>stderr+=v);proc.on("error",reject);proc.on("exit",status=>resolve({status,stderr}));});}},console,menu:{item:(...args)=>args,addItem(){}}};
 const run=(file,iina)=>vm.runInNewContext(fs.readFileSync(path.join(src,file),"utf8"),{iina,setTimeout:timer,clearTimeout,setInterval:interval,clearInterval,require:p=>require(path.join(src,p)),console},{filename:file});
 async function waitFor(fn){for(let i=0;i<60;i++){if(await fn())return;await new Promise(r=>setTimeout(r,100))}throw Error("Timed out")}
@@ -52,15 +52,20 @@ async function main(){
  assert.equal((await api("preview",undefined,session)).error,"Invalid command");
  assert.equal((await fetch("http://127.0.0.1:8765/preview")).status,404);
 
- const commands=[["pause",undefined,()=>props.pause===true],["play",undefined,()=>props.pause===false],["skip",10,()=>props["time-pos"]===130],["skip",-10,()=>props["time-pos"]===120],["seek",600,()=>props["time-pos"]===600],["volume",35,()=>props.volume===35],["mute",undefined,()=>props.mute===true],["audio",2,()=>audio.id===2],["subtitle",3,()=>subtitle.id===3],["subtitle",0,()=>subtitle.id===0],["next",undefined,()=>props["playlist-pos"]===2],["previous",undefined,()=>props["playlist-pos"]===1]];
+ const commands=[["fullscreen",true,()=>mainAPI.core.window.fullscreen===true],["fullscreen",false,()=>mainAPI.core.window.fullscreen===false],["pause",undefined,()=>props.pause===true],["play",undefined,()=>props.pause===false],["skip",10,()=>props["time-pos"]===130],["skip",-10,()=>props["time-pos"]===120],["seek",600,()=>props["time-pos"]===600],["volume",35,()=>props.volume===35],["mute",undefined,()=>props.mute===true],["audio",2,()=>audio.id===2],["subtitle",3,()=>subtitle.id===3],["subtitle",0,()=>subtitle.id===0],["next",undefined,()=>props["playlist-pos"]===2],["previous",undefined,()=>props["playlist-pos"]===1]];
  for(const [action,value,check] of commands){const result=await api(action,value,session);assert.equal(result.accepted,true,JSON.stringify(result));assert(check(),action)}
+ assert((await api("fullscreen","true",session)).error);
+ assert.equal(mainAPI.core.window.fullscreen,false);
+ mainAPI.core.window.fullscreen=true;
+ assert.equal((await api("state")).state.fullscreen,true);
+ mainAPI.core.window.fullscreen=false;
  assert((await api("audio",99,session)).error);assert.equal(audio.id,2);
  assert((await api("volume",201,session)).error);assert.equal(props.volume,35);
  events["iina.file-started"]();assert.equal((await api("state")).state.active,false);
  events["iina.file-loaded"]();
  const stale=await api("volume",90,session);assert(stale.error);assert.equal(props.volume,35);
  const html=await(await fetch("http://127.0.0.1:8765/")).text();
- assert(html.includes('id="seek"'));assert(html.includes('id="subtitle"'));
+ assert(html.includes('id="fullscreen"'));assert(html.includes('id="seek"'));assert(html.includes('id="subtitle"'));
  const browserCode=html.match(/<script>([\s\S]*?)<\/script>/)[1];
  new vm.Script(browserCode);
  const labels=vm.runInNewContext(browserCode.slice(browserCode.indexOf("const languageNames"),browserCode.indexOf("function format"))+"\n[trackLabel({id:2,title:'MTV / Weird Dub',lang:'rus',codec:'ac3'}),trackLabel({id:3,title:'Unpredictable title',lang:'custom-value'}),displayLanguage('eng')]");
@@ -71,7 +76,7 @@ async function main(){
  let secondPaused=false, secondScreenshots=0;
  const secondProp=n=>n==="media-title"?"Another movie":n==="pause"?secondPaused:prop(n);
  const secondAPI={...mainAPI,
-  core:{...mainAPI.core,pause:()=>secondPaused=true,resume:()=>secondPaused=false},
+  core:{...mainAPI.core,window:{loaded:true,fullscreen:false},pause:()=>secondPaused=true,resume:()=>secondPaused=false},
   mpv:{...mainAPI.mpv,getString:secondProp,getNumber:secondProp,getFlag:n=>!!secondProp(n),
     command:(name,args)=>{secondScreenshots++;mainAPI.mpv.command(name,args)}},
   event:{on:(name,cb)=>secondEvents[name]=cb}
@@ -83,6 +88,12 @@ async function main(){
  const secondId=latest.player, secondSession=latest.state.session;
  assert.notEqual(firstId,secondId);assert.equal(latest.state.title,"Another movie");
  assert.equal(latest.players.length,2);
+ assert.equal((await api("fullscreen",true,secondSession,secondId)).accepted,true);
+ assert.equal(secondAPI.core.window.fullscreen,true);
+ assert.equal(mainAPI.core.window.fullscreen,false);
+ assert.equal((await api("state",undefined,undefined,secondId,true)).state.fullscreen,true);
+ assert.equal((await api("fullscreen",false,secondSession,secondId)).accepted,true);
+ assert.equal(secondAPI.core.window.fullscreen,false);
  // Both playing: keep the current selection in automatic mode.
  assert.equal((await api("state",undefined,undefined,firstId,false)).player,firstId);
  const pinned=await api("state",undefined,undefined,firstId);

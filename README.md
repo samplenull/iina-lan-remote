@@ -30,6 +30,7 @@ services, npm packages, iOS app or account are required at runtime.
 
 - Playback state, play/pause, seek slider, ±10 seconds.
 - Previous/next playlist item.
+- Fullscreen toggle for the selected Mac player window, with live state synchronization.
 - Full-width volume slider (uses IINA's configured maximum) and mute.
 - Audio track and subtitle picker; subtitles can be disabled.
 - Automatic retry and disabled controls when disconnected or no video is open.

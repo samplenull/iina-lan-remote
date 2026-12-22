@@ -190,7 +190,7 @@ def preview(session):
     finally:
         PREVIEW_LOCK.release()
 
-ACTIONS = {"state", "play", "pause", "seek", "skip", "volume", "mute", "next", "previous", "audio", "subtitle"}
+ACTIONS = {"state", "play", "pause", "fullscreen", "seek", "skip", "volume", "mute", "next", "previous", "audio", "subtitle"}
 LOCAL_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","127.0.0.0/8","169.254.0.0/16"))
 
 def local_ip(value):
@@ -279,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
             if type(manual) is not bool:
                 raise ValueError()
             value = req.get("value")
+            if action == "fullscreen" and type(value) is not bool:
+                raise ValueError()
             if action in ("seek", "skip", "volume", "audio", "subtitle") and (type(value) not in (int, float) or not -1e9 < value < 1e9):
                 raise ValueError()
         except (ValueError, TypeError, KeyError):

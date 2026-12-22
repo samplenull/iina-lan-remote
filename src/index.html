@@ -31,6 +31,9 @@ input[type=range]::-moz-range-track{height:6px;border-radius:99px;background:#34
 button,select{font:inherit;color:inherit;border:0;border-radius:15px;background:var(--surface);min-height:48px}
 button{touch-action:manipulation;cursor:pointer;display:grid;place-items:center;padding:8px}button:active{background:#343946}button:disabled,select:disabled,input:disabled{opacity:.38;cursor:default}
 button svg{width:25px;height:25px;display:block}
+#fullscreen{position:absolute;right:8px;bottom:8px;width:44px;height:44px;min-height:44px;background:#171a20cc;border:1px solid #ffffff20;border-radius:13px;color:#f5f5f7;z-index:1}
+#fullscreen svg{width:19px;height:19px}
+#fullscreen[data-fullscreen=true] .enter-fullscreen,#fullscreen[data-fullscreen=false] .exit-fullscreen,#fullscreen:disabled{display:none}
 .controls{display:grid;grid-template-columns:1fr 1fr 1.32fr 1fr 1fr;align-items:center;gap:9px}
 .controls button{height:64px;align-content:center;gap:2px}.controls .primary{height:76px;background:var(--accent);color:#161c30;border-radius:24px}.primary svg{width:32px;height:32px}.control-label{font-size:10px;color:#b7bbc7;line-height:1.3;font-weight:550}
 #play[data-paused=true] .when-playing,#play[data-paused=false] .when-paused,#mute[data-muted=true] .when-audible,#mute[data-muted=false] .when-muted{display:none}
@@ -48,7 +51,9 @@ button svg{width:25px;height:25px;display:block}
 <body><main>
 <header><h1>IINA Remote</h1><div class="status" id="status" data-live="false"><span class="dot"></span><span id="connection">Connecting…</span></div></header>
 <div class="player-picker" id="player-picker" hidden><label for="player">Player</label><select id="player" aria-label="Player window"></select></div>
-<div class="preview-area"><div id="hero" class="hero"><img id="preview" alt=""></div></div>
+<div class="preview-area"><div id="hero" class="hero"><img id="preview" alt=""><button id="fullscreen" data-fullscreen="false" aria-label="Enter fullscreen on Mac" aria-pressed="false" disabled>
+<svg class="enter-fullscreen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M3 16v5h5"/></svg>
+<svg class="exit-fullscreen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h5V3M21 8h-5V3M16 21v-5h5M8 21v-5H3"/></svg></button></div></div>
 <div class="panel">
 <section aria-label="Playback position">
 <h2 id="title">Waiting for IINA</h2>
@@ -164,11 +169,14 @@ function render(s){
   if(!active||old?.session!==s.session){dragging.clear();clearPreview();}
   showStatus(true,active?"Connected":"No media");
   $("title").textContent=active?s.title:(availablePlayers.find(p=>p.id===selectedPlayer)?.loading?"Loading media…":"Open a video in IINA");$("title").title=active?s.title:"";
-  for(const x of ["play","mute","volume","audio","subtitle","previous","next","seek","back","forward"])$(x).disabled=!active;
+  for(const x of ["play","mute","volume","audio","subtitle","previous","next","seek","back","forward","fullscreen"])$(x).disabled=!active;
   if(!active){
     $("elapsed").textContent=$("duration").textContent="0:00";$("seek").value=0;$("volume").value=0;$("volume-value").textContent="—";
     options($("audio"),[],false);options($("subtitle"),[],true);tracksSignature="";fill($("seek"));fill($("volume"));return
   }
+  $("fullscreen").dataset.fullscreen=String(!!s.fullscreen);
+  $("fullscreen").setAttribute("aria-pressed",String(!!s.fullscreen));
+  $("fullscreen").setAttribute("aria-label",s.fullscreen?"Exit fullscreen on Mac":"Enter fullscreen on Mac");
   $("play").dataset.paused=String(s.paused);$("play").setAttribute("aria-label",s.paused?"Play":"Pause");
   $("previous").disabled=!s.previous;$("next").disabled=!s.next;
   $("seek").disabled=$("back").disabled=$("forward").disabled=!s.seekable||!s.duration;
@@ -217,6 +225,7 @@ $("player").onchange=e=>{
   $("title").textContent="Switching player…";
   if(!busy)schedule(0);
 };
+$("fullscreen").onclick=()=>send("fullscreen",!state?.fullscreen);
 $("play").onclick=()=>send(state?.paused?"play":"pause");
 $("previous").onclick=()=>send("previous");$("next").onclick=()=>send("next");
 $("back").onclick=()=>send("skip",-10);$("forward").onclick=()=>send("skip",10);

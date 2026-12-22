@@ -68,6 +68,7 @@ function state() {
     active: true, session: id + ":" + generation, title: String(title),
     position: number("time-pos"), duration: number("duration"),
     seekable: mpv.getFlag("seekable"), paused: mpv.getFlag("pause"),
+    fullscreen: core.window.fullscreen === true,
     volume: number("volume"), maxVolume: Math.max(100, number("volume-max", 100)),
     muted: mpv.getFlag("mute"), tracks: tracks,
     audio: Number(mpv.getString("aid")) || 0, subtitle: Number(mpv.getString("sid")) || 0,
@@ -87,6 +88,10 @@ function execute(request) {
   }
   const v = request.value;
   switch (request.action) {
+    case "fullscreen":
+      if (typeof v !== "boolean") throw Error("Invalid fullscreen state");
+      if (s.fullscreen !== v) core.window.fullscreen = v;
+      break;
     case "play": core.resume(); break;
     case "pause": core.pause(); break;
     case "seek":
