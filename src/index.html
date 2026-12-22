@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#101114">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>IINA Remote</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#101114;color:#f5f5f7;font-size:16px}
+*{box-sizing:border-box}body{margin:0;padding:max(env(safe-area-inset-top),24px) max(env(safe-area-inset-right),20px) max(env(safe-area-inset-bottom),24px) max(env(safe-area-inset-left),20px)}
+main{max-width:460px;margin:auto}header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:42px}
+h1{font-size:19px;letter-spacing:-.3px;margin:0}.status{font-size:12px;color:#9b9ca6;display:flex;align-items:center;gap:6px}.dot{width:7px;height:7px;border-radius:100%;background:#71727a}.status[data-live=true] .dot{background:#6bdb9c}
+#title{font-size:27px;line-height:1.22;font-weight:680;overflow-wrap:anywhere;margin:0 0 20px;min-height:66px;letter-spacing:-.7px}
+.time{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;color:#abadb8;font-size:13px;margin-top:0}
+input[type=range]{accent-color:#93aeff;width:100%;height:42px;margin:0;touch-action:pan-y}button,select{font:inherit;color:inherit;border:0;background:#23252b;border-radius:16px;min-height:54px}button{touch-action:manipulation;cursor:pointer}button:active{background:#393d4b}button:disabled,select:disabled,input:disabled{opacity:.4;cursor:default}
+.controls{display:grid;grid-template-columns:1fr 1fr 1.35fr 1fr 1fr;align-items:center;gap:8px;margin:24px 0 30px}.controls button{font-size:24px;height:60px}.controls .primary{height:76px;background:#a4b9ff;color:#101526;border-radius:24px;font-size:30px}.control-label{font-size:12px;display:block;margin-top:3px;color:#b9bac4}.primary .control-label{color:#252f4b}
+.section{background:#191b20;border:1px solid #282a31;border-radius:20px;padding:16px;margin-bottom:12px}.section-title{font-size:13px;color:#aeb0ba;margin-bottom:8px;display:flex;justify-content:space-between}.volume{display:flex;align-items:center;gap:12px}.volume button{min-width:48px;min-height:44px;font-size:20px}.track{display:grid;gap:8px}.track label{font-size:13px;color:#aeb0ba}.track select{width:100%;padding:0 12px;text-overflow:ellipsis;min-height:48px;background:#262830;border-radius:12px}#message{color:#ffbd9b;font-size:13px;min-height:20px;margin-top:12px}
+</style>
+</head>
+<body><main>
+<header><h1>IINA Remote</h1><div class="status" id="status" data-live="false"><span class="dot"></span><span id="connection">Connecting…</span></div></header>
+<div id="title">Waiting for IINA</div>
+<input id="seek" type="range" min="0" max="1" value="0" step="1" aria-label="Playback position" disabled>
+<div class="time"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+<div class="controls">
+<button id="previous" aria-label="Previous file" disabled>⏮<span class="control-label">Prev</span></button>
+<button id="back" aria-label="Back 10 seconds" disabled>↶<span class="control-label">10 s</span></button>
+<button id="play" class="primary" aria-label="Play" disabled>▶</button>
+<button id="forward" aria-label="Forward 10 seconds" disabled>↷<span class="control-label">10 s</span></button>
+<button id="next" aria-label="Next file" disabled>⏭<span class="control-label">Next</span></button>
+</div>
+<div class="section"><div class="section-title"><span>Volume</span><span id="volume-value">—</span></div><div class="volume"><button id="mute" aria-label="Mute" disabled>🔊</button><input id="volume" type="range" min="0" max="100" step="1" value="0" aria-label="Volume" disabled></div></div>
+<div class="section track"><label for="audio">Audio track</label><select id="audio" disabled><option>—</option></select><label for="subtitle">Subtitles</label><select id="subtitle" disabled><option>—</option></select></div>
+<div id="message" role="status" aria-live="polite"></div>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+let state=null, busy=false, pollTimer, dragging=new Set(), tracksSignature="";
+function format(value){const s=Math.max(0,Math.floor(value||0));return (s>=3600?Math.floor(s/3600)+":"+String(Math.floor(s/60)%60).padStart(2,"0"):Math.floor(s/60))+":"+String(s%60).padStart(2,"0")}
+function showStatus(live, text){$("status").dataset.live=String(live);$("connection").textContent=text}
+async function api(action,value,session){
+  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),5000);
+  try{
+    const response=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json","X-IINA-Remote":"1"},body:JSON.stringify({action,value,session}),signal:controller.signal,cache:"no-store"});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.error||"Connection failed");
+    return result;
+  }finally{clearTimeout(timer)}
+}
+function options(el, tracks, isSub){
+  const entries=isSub?[{id:0,title:"Off"}].concat(tracks):tracks;
+  el.replaceChildren();
+  if(!entries.length)el.add(new Option("No tracks",""));
+  for(const t of entries)el.add(new Option(t.id===0?"Off":(t.title||t.lang||"Track "+t.id)+(t.title&&t.lang?" · "+t.lang:"")+(t.codec?" · "+t.codec:""),String(t.id)));
+}
+function render(s){
+  const old=state;state=s;
+  const active=!!s?.active;
+  if(!active||old?.session!==s.session)dragging.clear();
+  showStatus(true,active?"Connected":"No media");
+  $("title").textContent=active?s.title:"Open a video in IINA";
+  for(const x of ["play","mute","volume","audio","subtitle","previous","next","seek","back","forward"])$(x).disabled=!active;
+  if(!active){
+    $("elapsed").textContent=$("duration").textContent="0:00";$("seek").value=0;$("volume").value=0;$("volume-value").textContent="—";
+    options($("audio"),[],false);options($("subtitle"),[],true);tracksSignature="";return
+  }
+  $("play").textContent=s.paused?"▶":"Ⅱ";$("play").setAttribute("aria-label",s.paused?"Play":"Pause");
+  $("previous").disabled=!s.previous;$("next").disabled=!s.next;
+  $("seek").disabled=$("back").disabled=$("forward").disabled=!s.seekable||!s.duration;
+  if(!dragging.has("seek")){$("seek").max=Math.max(1,s.duration);$("seek").value=s.position;$("elapsed").textContent=format(s.position)}
+  $("duration").textContent=format(s.duration);
+  if(!dragging.has("volume")){$("volume").max=s.maxVolume;$("volume").value=s.volume;$("volume-value").textContent=Math.round(s.volume)+"%"}
+  $("mute").textContent=s.muted?"🔇":"🔊";$("mute").setAttribute("aria-label",s.muted?"Unmute":"Mute");
+  const signature=JSON.stringify(s.tracks.map(({selected,...t})=>t));
+  if(signature!==tracksSignature){options($("audio"),s.tracks.filter(t=>t.type==="audio"),false);options($("subtitle"),s.tracks.filter(t=>t.type==="sub"),true);tracksSignature=signature}
+  $("audio").value=String(s.audio);$("subtitle").value=String(s.subtitle);
+  $("audio").disabled=!s.tracks.some(t=>t.type==="audio");$("subtitle").disabled=!s.tracks.some(t=>t.type==="sub")&&!s.subtitle;
+}
+function offline(){state=null;dragging.clear();showStatus(false,"Disconnected");$("title").textContent="Waiting for IINA";for(const el of document.querySelectorAll("button,input,select"))el.disabled=true}
+function schedule(delay){clearTimeout(pollTimer);if(!document.hidden)pollTimer=setTimeout(poll,delay)}
+async function poll(){
+  if(busy||document.hidden)return;
+  busy=true;
+  try{const result=await api("state");if(result.state)render(result.state);else throw Error(result.error||"No state")}
+  catch(e){offline()}
+  finally{busy=false;schedule(state?.active?900:1800)}
+}
+let queued=null;
+async function send(action,value){
+  if(!state?.active)return;
+  // Keep the media identity from the moment the gesture was made.
+  const job={action,value,session:state.session};
+  if(busy){queued=job;setTimeout(drain,40);return}
+  busy=true;clearTimeout(pollTimer);
+  try{const result=await api(job.action,job.value,job.session);$("message").textContent=result.error||"";if(result.state)render(result.state)}
+  catch(e){$("message").textContent=e.message;offline()}
+  finally{busy=false;schedule(180);drain()}
+}
+function drain(){if(!queued)return;if(busy){setTimeout(drain,40);return}const q=queued;queued=null;if(state?.session===q.session)send(q.action,q.value)}
+$("play").onclick=()=>send(state?.paused?"play":"pause");
+$("previous").onclick=()=>send("previous");$("next").onclick=()=>send("next");
+$("back").onclick=()=>send("skip",-10);$("forward").onclick=()=>send("skip",10);
+$("mute").onclick=()=>send("mute");
+$("audio").onchange=e=>send("audio",Number(e.target.value));$("subtitle").onchange=e=>send("subtitle",Number(e.target.value));
+for(const id of ["seek","volume"]){
+  const el=$(id);
+  el.addEventListener("input",()=>{dragging.add(id);$(id==="seek"?"elapsed":"volume-value").textContent=id==="seek"?format(el.value):Math.round(el.value)+"%"});
+  el.addEventListener("change",()=>{const value=Number(el.value);dragging.delete(id);send(id,value)});
+  el.addEventListener("pointercancel",()=>{dragging.delete(id);if(state)render(state)});
+}
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearTimeout(pollTimer);else schedule(0)});
+window.addEventListener("pageshow",()=>schedule(0));poll();
+</script>
+</body></html>

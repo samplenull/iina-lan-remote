@@ -1,0 +1,11 @@
+{
+  "name": "IINA LAN Remote",
+  "identifier": "local.iina.lanremote",
+  "version": "0.1.0",
+  "author": {"name":"IINA LAN Remote"},
+  "description": "Local browser remote for IINA. No account, no internet.",
+  "entry": "main.js",
+  "globalEntry": "global.js",
+  "permissions": ["network-request", "file-system"],
+  "allowedDomains": ["127.0.0.1"]
+}
