@@ -33,9 +33,9 @@ services, npm packages, iOS app or account are required at runtime.
 - Full-width volume slider (uses IINA's configured maximum) and mute.
 - Audio track and subtitle picker; subtitles can be disabled.
 - Automatic retry and disabled controls when disconnected or no video is open.
-- The last focused or newly loaded IINA window is controlled. No window picker yet.
+- Select an IINA player window when more than one is open. The first connection defaults to the most recently focused window; subsequent polls keep the selected window even if focus or media changes. Selection is remembered by the browser; closing that window falls back to another available player. Commands never fall back to a different window.
 - Home-screen icon; no service worker, no internet assets.
-- Small current video frame behind the title, refreshed at most every three seconds while visible and moving. Captured by mpv on demand, resized to 640px using macOS sips, then deleted. No streaming or changes to screenshot preferences.
+- Small current video frame centered above the filename, refreshed at most every three seconds while visible and moving. Captured by mpv on demand, resized to 640px using macOS sips, then deleted. No streaming or changes to screenshot preferences.
 
 ## Architecture
 
@@ -45,7 +45,7 @@ standard-library Python HTTP helper with `iina.utils.exec`. The helper serves
 the page and exchanges commands and replies with a selected player through
 atomic JSON files in the plugin's temporary directory. There are no
 `iina.http` calls or messages between JavaScript contexts. The player polls its
-mailbox on its own IINA timer only while media is loaded. This avoids the
+mailbox on its own IINA timer while media is loading or loaded. This avoids the
 asynchronous JS-context bridge used by the experimental 0.1.1, which crashed
 in JavaScriptCore on one macOS 27.3 installation (the precise upstream cause
 is not proven). The browser polls only while visible. There is one LAN port
@@ -70,8 +70,8 @@ The generated assets file is committed intentionally: this lets IINA install
 directly from the repository if no release package is available.
 The integration test launches the real HTTP helper and both plugin scripts using
 a mocked IINA API, verifies every command, out-of-date media sessions, rejection
-of invalid/cross-origin commands, HTML delivery, icon and player close. It does
-not exercise the native macOS IINA API or Safari layout.
+of invalid/cross-origin commands, HTML delivery, icon, and routing across two simulated player contexts. It does
+not exercise the native macOS IINA API or Safari layout. Multiple player windows within one IINA application process are the intended use; separately launched application processes are not tested.
 
 No third-party runtime dependencies. For development, edit src/ and rebuild.
 For a real macOS smoke test: start IINA, open a video, check the URL from Mac

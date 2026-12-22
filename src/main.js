@@ -1,25 +1,42 @@
 const { core, mpv, playlist, event, file, console, utils } = iina;
 const id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
 const prefix = "@tmp/lanremote-player-" + id;
-let generation = 0, ready = false, timer, lastRequest = "", focused = 0, lastLease = 0;
+let generation = 0, ready = false, registered = false, timer, lastRequest = "", focused = 0, lastLease = 0;
+let mediaTitle = "";
 function register(preferred) {
-  if (!ready) return;
+  if (!registered) return;
   if (preferred || !focused) focused = Date.now();
-  file.write(prefix + ".lease.json", JSON.stringify({ focused }));
+  file.write(prefix + ".lease.json", JSON.stringify({ focused, title: mediaTitle, loading: !ready }));
   lastLease = Date.now();
+}
+function ensureTimer() {
+  if (!timer) timer = setInterval(tick, 250);
 }
 function stop() {
   ready = false;
+  registered = false;
+  mediaTitle = "";
   if (timer) { clearInterval(timer); timer = null; }
   if (file.exists(prefix + ".lease.json")) file.delete(prefix + ".lease.json");
 }
-event.on("iina.window-main.changed", active => { if (active) register(true); });
-event.on("iina.file-started", () => { generation++; stop(); });
+event.on("iina.window-main.changed", active => {
+  if (active) { focused = Date.now(); register(true); }
+});
+event.on("iina.file-started", () => {
+  generation++;
+  ready = false;
+  registered = true;
+  mediaTitle = "";
+  register(false);
+  ensureTimer();
+});
 event.on("iina.file-loaded", () => {
   generation++;
   ready = true;
-  register(true);
-  if (!timer) timer = setInterval(tick, 250);
+  registered = true;
+  mediaTitle = String(mpv.getString("media-title") || "");
+  register(false);
+  ensureTimer();
 });
 event.on("iina.window-will-close", stop);
 const number = (name, fallback = 0) => {
@@ -91,7 +108,7 @@ function execute(request) {
   return { accepted: true };
 }
 function tick() {
-  if (!ready) return;
+  if (!registered) return;
   try {
     if (Date.now() - lastLease > 5000) register(false);
     const requestPath = prefix + ".request.json";

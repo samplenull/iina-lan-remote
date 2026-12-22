@@ -16,10 +16,12 @@ main{max-width:480px;min-height:calc(100dvh - max(env(safe-area-inset-top),18px)
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:3px 2px 1px}
 h1{font-size:17px;letter-spacing:-.25px;margin:0;font-weight:650}
 .status{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;white-space:nowrap}.dot{width:7px;height:7px;border-radius:50%;background:#71727a}.status[data-live=true] .dot{background:#69dca5}
-.hero{position:relative;isolation:isolate;overflow:hidden;border-radius:19px;aspect-ratio:16/9;background:linear-gradient(135deg,#232735,#13151b 65%);border:1px solid #292d37}
-.hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;z-index:-2}.hero.has-frame img{display:block}.hero:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(8,10,16,.88) 0%,rgba(8,10,16,.5) 35%,rgba(8,10,16,.06) 75%,rgba(8,10,16,.16) 100%)}
-#title{font-size:16px;font-weight:650;line-height:1.36;letter-spacing:-.24px;overflow-wrap:anywhere;margin:0;padding:13px 15px 0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;max-height:80px;color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.8)}
-.spacer{flex:1;min-height:0}.panel{display:flex;flex-direction:column;gap:17px}
+.preview-area{flex:1 0 auto;min-height:0;display:grid;place-items:center}
+.hero{position:relative;isolation:isolate;overflow:hidden;border-radius:19px;aspect-ratio:16/9;width:100%;background:#101114}
+.hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}.hero.has-frame img{display:block}
+#title{font-size:16px;font-weight:650;line-height:1.36;letter-spacing:-.24px;overflow-wrap:anywhere;margin:0 2px 4px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:#f5f5f7}
+.player-picker{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px}.player-picker[hidden]{display:none}.player-picker label{font-size:12px;color:var(--muted)}.player-picker select{min-height:40px;width:100%;font-size:13px;padding:0 10px;text-overflow:ellipsis;border:1px solid #292d37;border-radius:11px}
+.panel{display:flex;flex-direction:column;gap:17px}
 .time{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px;padding:0 3px}
 input[type=range]{--progress:0%;appearance:none;-webkit-appearance:none;background:transparent;width:100%;height:42px;margin:0;touch-action:pan-y;display:block;outline-offset:3px}
 input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:99px;background:linear-gradient(to right,var(--accent) 0%,var(--accent) var(--progress),#343741 var(--progress),#343741 100%)}
@@ -45,10 +47,11 @@ button svg{width:25px;height:25px;display:block}
 </head>
 <body><main>
 <header><h1>IINA Remote</h1><div class="status" id="status" data-live="false"><span class="dot"></span><span id="connection">Connecting…</span></div></header>
-<div id="hero" class="hero"><img id="preview" alt=""><h2 id="title">Waiting for IINA</h2></div>
-<div class="spacer"></div>
+<div class="player-picker" id="player-picker" hidden><label for="player">Player</label><select id="player" aria-label="Player window"></select></div>
+<div class="preview-area"><div id="hero" class="hero"><img id="preview" alt=""></div></div>
 <div class="panel">
 <section aria-label="Playback position">
+<h2 id="title">Waiting for IINA</h2>
 <input id="seek" type="range" min="0" max="1" value="0" step="1" aria-label="Playback position" disabled>
 <div class="time"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
 </section>
@@ -72,6 +75,32 @@ button svg{width:25px;height:25px;display:block}
 "use strict";
 const $=id=>document.getElementById(id);
 let state=null, busy=false, pollTimer, dragging=new Set(), tracksSignature="";
+let selectedPlayer=null, selectionRevision=0, playerSignature="", availablePlayers=[];
+try{selectedPlayer=localStorage.getItem("iinaRemotePlayer")||null}catch(_){}
+function rememberPlayer(id){
+  selectedPlayer=id;
+  try{if(id)localStorage.setItem("iinaRemotePlayer",id);else localStorage.removeItem("iinaRemotePlayer")}catch(_){}
+}
+function renderDiscovery(result){
+  availablePlayers=(result.players||[]).slice().sort((a,b)=>a.id.localeCompare(b.id));
+  rememberPlayer(result.player||null);
+  const signature=JSON.stringify(availablePlayers.map(p=>[p.id,p.title,p.loading]));
+  const picker=$("player");
+  if(signature!==playerSignature){
+    picker.replaceChildren();
+    const labels=availablePlayers.map(p=>p.loading?"Loading…":(p.title||"Untitled"));
+    availablePlayers.forEach((p,i)=>{
+      const duplicate=labels.filter(label=>label===labels[i]).length>1;
+      picker.add(new Option(labels[i]+(duplicate?" · Window "+(i+1):""),p.id));
+    });
+    playerSignature=signature;
+  }
+  picker.value=selectedPlayer||"";
+  picker.disabled=availablePlayers.length<2;
+  $("player-picker").hidden=availablePlayers.length<2;
+  render(result.state);
+}
+
 let previewURL="", previewSession="", previewPosition=-1, previewStarted=0, previewBusy=false;
 function fill(el){const max=Number(el.max)||1;el.style.setProperty("--progress",Math.max(0,Math.min(100,Number(el.value)/max*100))+"%")}
 function clearPreview(){
@@ -108,10 +137,10 @@ function trackLabel(t){
 }
 function format(value){const s=Math.max(0,Math.floor(value||0));return (s>=3600?Math.floor(s/3600)+":"+String(Math.floor(s/60)%60).padStart(2,"0"):Math.floor(s/60))+":"+String(s%60).padStart(2,"0")}
 function showStatus(live, text){$("status").dataset.live=String(live);$("connection").textContent=text}
-async function api(action,value,session){
+async function api(action,value,session,player){
   const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),5000);
   try{
-    const response=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json","X-IINA-Remote":"1"},body:JSON.stringify({action,value,session}),signal:controller.signal,cache:"no-store"});
+    const response=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json","X-IINA-Remote":"1"},body:JSON.stringify({action,value,session,player}),signal:controller.signal,cache:"no-store"});
     const result=await response.json();
     if(!response.ok)throw Error(result.error||"Connection failed");
     return result;
@@ -128,7 +157,7 @@ function render(s){
   const active=!!s?.active;
   if(!active||old?.session!==s.session){dragging.clear();clearPreview();}
   showStatus(true,active?"Connected":"No media");
-  $("title").textContent=active?s.title:"Open a video in IINA";$("title").title=active?s.title:"";
+  $("title").textContent=active?s.title:(availablePlayers.find(p=>p.id===selectedPlayer)?.loading?"Loading media…":"Open a video in IINA");$("title").title=active?s.title:"";
   for(const x of ["play","mute","volume","audio","subtitle","previous","next","seek","back","forward"])$(x).disabled=!active;
   if(!active){
     $("elapsed").textContent=$("duration").textContent="0:00";$("seek").value=0;$("volume").value=0;$("volume-value").textContent="—";
@@ -154,22 +183,32 @@ function schedule(delay){clearTimeout(pollTimer);if(!document.hidden)pollTimer=s
 async function poll(){
   if(busy||document.hidden)return;
   busy=true;
-  try{const result=await api("state");if(result.state)render(result.state);else throw Error(result.error||"No state")}
-  catch(e){offline()}
-  finally{busy=false;schedule(state?.active?900:1800)}
+  const revision=selectionRevision;
+  try{const result=await api("state",undefined,undefined,selectedPlayer);if(revision===selectionRevision){if(result.state)renderDiscovery(result);else throw Error(result.error||"No state")}}
+  catch(e){if(revision===selectionRevision)offline()}
+  finally{busy=false;schedule(revision!==selectionRevision?0:state?.active?900:1800);drain()}
 }
 let queued=null;
 async function send(action,value){
   if(!state?.active)return;
-  // Keep the media identity from the moment the gesture was made.
-  const job={action,value,session:state.session};
+  const job={action,value,session:state.session,player:selectedPlayer,revision:selectionRevision};
   if(busy){queued=job;setTimeout(drain,40);return}
   busy=true;clearTimeout(pollTimer);
-  try{const result=await api(job.action,job.value,job.session);$("message").textContent=result.error||"";if(result.state)render(result.state)}
-  catch(e){$("message").textContent=e.message;offline()}
-  finally{busy=false;schedule(180);drain()}
+  try{const result=await api(job.action,job.value,job.session,job.player);if(job.revision===selectionRevision){$("message").textContent=result.error||"";if(result.state)render(result.state)}}
+  catch(e){if(job.revision===selectionRevision){$("message").textContent=e.message;offline()}}
+  finally{busy=false;schedule(job.revision===selectionRevision?180:0);drain()}
 }
-function drain(){if(!queued)return;if(busy){setTimeout(drain,40);return}const q=queued;queued=null;if(state?.session===q.session)send(q.action,q.value)}
+function drain(){if(!queued)return;if(busy){setTimeout(drain,40);return}const q=queued;queued=null;if(state?.session===q.session&&q.revision===selectionRevision)send(q.action,q.value)}
+$("player").onchange=e=>{
+  if(e.target.value===selectedPlayer)return;
+  selectionRevision++;
+  rememberPlayer(e.target.value);
+  queued=null;
+  $("message").textContent="";
+  render({active:false});
+  $("title").textContent="Switching player…";
+  if(!busy)schedule(0);
+};
 $("play").onclick=()=>send(state?.paused?"play":"pause");
 $("previous").onclick=()=>send("previous");$("next").onclick=()=>send("next");
 $("back").onclick=()=>send("skip",-10);$("forward").onclick=()=>send("skip",10);

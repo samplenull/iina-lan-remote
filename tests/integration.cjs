@@ -38,7 +38,7 @@ async function main(){
  const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json","X-IINA-Remote":"1",Origin:"http://evil.example"},body:'{"action":"state"}'});assert.equal(response.status,403);
  assert.equal((await fetch("http://127.0.0.1:8765/bridge/poll")).status,404);
  assert.equal((await fetch(endpoint,{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:'{"action":"shell"}'})).status,400);
- const api=async(action,value,session)=>await(await fetch(endpoint,{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:JSON.stringify({action,value,session})})).json();
+ const api=async(action,value,session,player)=>await(await fetch(endpoint,{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:JSON.stringify({action,value,session,player})})).json();
  assert.equal((await api("state")).state.active,false);
  events["iina.file-loaded"]();
  const initial=await api("state");assert.equal(initial.state.title,"Example movie");assert.equal(initial.state.tracks.length,3);assert.equal(initial.state.maxVolume,200);
@@ -66,7 +66,50 @@ async function main(){
  const labels=vm.runInNewContext(browserCode.slice(browserCode.indexOf("const languageNames"),browserCode.indexOf("function format"))+"\n[trackLabel({id:2,title:'MTV / Weird Dub',lang:'rus',codec:'ac3'}),trackLabel({id:3,title:'Unpredictable title',lang:'custom-value'}),displayLanguage('eng')]");
  assert.equal(labels[0],"MTV / Weird Dub · Russian · ac3");assert.equal(labels[1],"Unpredictable title · custom-value");assert.equal(labels[2],"English");
  assert.equal((await fetch("http://127.0.0.1:8765/icon.png")).headers.get("Content-Type"),"image/png");
- events["iina.window-will-close"]();assert.equal((await api("state")).state.active,false);
- console.log("PASS: file bridge without iina.http or global messages, HTTP restrictions, HTML served and script parses, preview JPEG and cache, literal track titles, all commands, stale session and player close");
+ const firstId=initial.player;
+ const secondEvents={};
+ let secondPaused=false, secondScreenshots=0;
+ const secondProp=n=>n==="media-title"?"Another movie":n==="pause"?secondPaused:prop(n);
+ const secondAPI={...mainAPI,
+  core:{...mainAPI.core,pause:()=>secondPaused=true,resume:()=>secondPaused=false},
+  mpv:{...mainAPI.mpv,getString:secondProp,getNumber:secondProp,getFlag:n=>!!secondProp(n),
+    command:(name,args)=>{secondScreenshots++;mainAPI.mpv.command(name,args)}},
+  event:{on:(name,cb)=>secondEvents[name]=cb}
+ };
+ run("main.js",secondAPI);
+ secondEvents["iina.file-loaded"]();
+ secondEvents["iina.window-main.changed"](true);
+ const latest=await api("state");
+ const secondId=latest.player, secondSession=latest.state.session;
+ assert.notEqual(firstId,secondId);assert.equal(latest.state.title,"Another movie");
+ assert.equal(latest.players.length,2);
+ const pinned=await api("state",undefined,undefined,firstId);
+ assert.equal(pinned.player,firstId);assert.equal(pinned.state.title,"Example movie");
+ assert.equal((await api("pause",undefined,pinned.state.session,firstId)).accepted,true);
+ assert.equal(props.pause,true);assert.equal(secondPaused,false);
+ assert((await api("pause",undefined,pinned.state.session,secondId)).error);
+ assert.equal(secondPaused,false);
+ assert.equal((await api("pause",undefined,secondSession,secondId)).accepted,true);
+ assert.equal(secondPaused,true);
+ events["iina.window-main.changed"](true);
+ assert.equal((await api("state",undefined,undefined,secondId)).player,secondId);
+ assert.equal((await api("state")).player,firstId);
+ await new Promise(r=>setTimeout(r,3100));
+ assert.equal((await image(secondSession)).status,200);assert.equal(secondScreenshots,1);
+ events["iina.file-started"]();
+ const loading=await api("state",undefined,undefined,firstId);
+ assert.equal(loading.player,firstId);assert.equal(loading.state.active,false);
+ assert.equal(loading.players.find(p=>p.id===firstId).loading,true);
+ events["iina.file-loaded"]();
+ const reloaded=await api("state",undefined,undefined,firstId);
+ assert.equal(reloaded.player,firstId);assert.notEqual(reloaded.state.session,pinned.state.session);
+ events["iina.window-will-close"]();
+ assert((await api("play",undefined,reloaded.state.session,firstId)).error);
+ assert.equal(secondPaused,true);
+ const fallback=await api("state",undefined,undefined,firstId);
+ assert.equal(fallback.player,secondId);assert.equal(fallback.players.length,1);
+ secondEvents["iina.window-will-close"]();
+ assert.equal((await api("state")).state.active,false);
+ console.log("PASS: file bridge without iina.http or global messages, HTTP restrictions, HTML served and script parses, preview JPEG and cache, literal track titles, all commands, stale sessions, isolated window selection, preview routing, loading and close fallback");
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{closed=true;if(proc)proc.kill();setTimeout(()=>{fs.rmSync(tmp,{recursive:true,force:true});process.exit(process.exitCode||0)},100)});

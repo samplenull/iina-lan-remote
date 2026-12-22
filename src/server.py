@@ -39,15 +39,18 @@ def server_alive():
     data = read_json(lease)
     return fresh(lease) and isinstance(data, dict) and data.get("run") == RUN
 
-def select_player():
+def list_players():
     players = []
     for path in ROOT.glob("lanremote-player-*.lease.json"):
         if not PLAYER_NAME.fullmatch(path.name) or not fresh(path):
             continue
         lease = read_json(path)
         if isinstance(lease, dict) and type(lease.get("focused")) in (int, float):
-            players.append((lease["focused"], path.name.removesuffix(".lease.json")))
-    return max(players)[1] if players else None
+            player = path.name.removeprefix("lanremote-player-").removesuffix(".lease.json")
+            title = lease.get("title")
+            players.append({"id": player, "title": title if isinstance(title, str) else "",
+                            "loading": bool(lease.get("loading")), "focused": lease["focused"]})
+    return sorted(players, key=lambda p: (p["focused"], p["id"]), reverse=True)
 
 def atomic_json(path, data):
     temp = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
@@ -63,11 +66,24 @@ def exchange(req):
     if not LOCK.acquire(timeout=2):
         return 503, {"error": "Busy"}
     try:
-        player = select_player()
-        if not player:
-            return 200, {"state": {"active": False}} if req["action"] == "state" else {"error": "No active player"}
-        request_path = ROOT / (player + ".request.json")
-        reply_path = ROOT / (player + ".reply.json")
+        players = list_players()
+        known = {p["id"] for p in players}
+        is_state = req["action"] == "state"
+        if is_state:
+            # Only discovery may select a fallback; playback commands never do.
+            selected = req.get("player")
+            if selected not in known:
+                selected = players[0]["id"] if players else None
+        else:
+            session = req.get("session") or ""
+            selected = session.partition(":")[0]
+            if selected not in known or (req.get("player") is not None and req["player"] != selected):
+                return 200, {"error": "Selected player is no longer available"}
+        if not selected:
+            return 200, {"state": {"active": False}, "players": players, "player": None}
+        prefix = "lanremote-player-" + selected
+        request_path = ROOT / (prefix + ".request.json")
+        reply_path = ROOT / (prefix + ".reply.json")
         deadline = time.monotonic() + 2.5
         req["deadline"] = int((time.time() + 2.5) * 1000)
         atomic_json(request_path, req)
@@ -75,8 +91,13 @@ def exchange(req):
             while time.monotonic() < deadline:
                 reply = read_json(reply_path)
                 if isinstance(reply, dict) and reply.get("id") == req["id"]:
-                    return 200, reply["result"]
+                    result = reply["result"]
+                    if is_state:
+                        result.update({"players": players, "player": selected})
+                    return 200, result
                 time.sleep(0.04)
+            if is_state:
+                return 200, {"state": {"active": False}, "players": list_players(), "player": selected}
             return 503, {"error": "IINA not responding"}
         finally:
             request_path.unlink(missing_ok=True)
@@ -242,13 +263,16 @@ class Handler(BaseHTTPRequestHandler):
             action = req["action"]
             if action != "state" and not isinstance(req.get("session"), str):
                 raise ValueError()
+            player = req.get("player")
+            if player is not None and (not isinstance(player, str) or not re.fullmatch(r"[a-z0-9-]{1,80}", player)):
+                raise ValueError()
             value = req.get("value")
             if action in ("seek", "skip", "volume", "audio", "subtitle") and (type(value) not in (int, float) or not -1e9 < value < 1e9):
                 raise ValueError()
         except (ValueError, TypeError, KeyError):
             return self.send(400, {"error":"Invalid command"})
         rid = uuid.uuid4().hex
-        req = {"id":rid,"action":action,"value":value,"session":req.get("session")}
+        req = {"id":rid,"action":action,"value":value,"session":req.get("session"),"player":player}
         status, result = exchange(req)
         return self.send(status, result)
 
