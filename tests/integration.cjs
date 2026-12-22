@@ -4,34 +4,49 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
 const {spawn} = require("node:child_process");
+const os = require("node:os");
 
 const src=path.resolve(__dirname,"../src");
 let proc, closed=false;
-const globalHandlers={}, playerHandlers={}, events={};
-const playerLabel="test-player";
+const events={};
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(),"iina-lan-test-"));
 const props={"idle-active":false,"media-title":"Example movie","time-pos":120,duration:3600,seekable:true,pause:false,volume:50,"volume-max":100,mute:false,"playlist-pos":1,"playlist-count":3};
 const tracks=[{id:1,type:"audio",lang:"en",title:"English",codec:"aac"},{id:2,type:"audio",lang:"uk",title:"Ukrainian",codec:"aac"},{id:3,type:"sub",lang:"en",title:"English"}];
 const audio={id:1}, subtitle={id:0};
 Object.defineProperties(audio,{volume:{get:()=>props.volume,set:v=>props.volume=v},muted:{get:()=>props.mute,set:v=>props.mute=v}});
+function prop(n){
+ if(n==="aid")return String(audio.id);
+ if(n==="sid")return String(subtitle.id);
+ if(n==="track-list/count")return tracks.length;
+ const m=n.match(/^track-list\/(\d+)\/(.+)$/);
+ if(m)return tracks[Number(m[1])]?.[m[2]];
+ return props[n];
+}
+const filePath=p=>p.startsWith("@tmp/")?path.join(tmp,p.slice(5)):p;
+const file={exists:p=>p.endsWith("/python3")||fs.existsSync(filePath(p)),read:p=>fs.readFileSync(filePath(p),"utf8"),write:(p,data)=>{const dest=filePath(p);fs.writeFileSync(dest+".tmp",data);fs.renameSync(dest+".tmp",dest)},delete:p=>fs.unlinkSync(filePath(p))};
 const timer=(fn,ms)=>setTimeout(()=>{if(!closed)fn()},ms);
-const mainAPI={core:{window:{loaded:true},audio,subtitle,pause:()=>props.pause=true,resume:()=>props.pause=false,seekTo:v=>props["time-pos"]=v,seek:v=>props["time-pos"]+=v},mpv:{getNumber:n=>props[n],getString:n=>props[n],getFlag:n=>!!props[n],getNative:()=>tracks},playlist:{playPrevious:()=>props["playlist-pos"]--,playNext:()=>props["playlist-pos"]++},event:{on:(name,cb)=>events[name]=cb},global:{onMessage:(name,cb)=>playerHandlers[name]=cb,postMessage:(name,msg)=>globalHandlers[name]?.(msg,playerLabel)}};
-const globalAPI={global:{onMessage:(name,cb)=>globalHandlers[name]=cb,postMessage:(label,name,msg)=>{assert.equal(label,playerLabel);playerHandlers[name](msg)}},utils:{open(){},exec(exe,args){if(exe.includes("scutil"))return Promise.resolve({status:0,stdout:"test-mac\n"});if(exe.includes("uuidgen"))return Promise.resolve({status:0,stdout:"test-bridge-key\n"});return new Promise((resolve,reject)=>{proc=spawn("python3",args,{stdio:["ignore","pipe","pipe"]});let stderr="";proc.stderr.on("data",v=>stderr+=v);proc.on("error",reject);proc.on("exit",status=>resolve({status,stderr}));});}},file:{exists:()=>true},console,menu:{item:(...args)=>args,addItem(){}},http:{async get(url,{headers}){const r=await fetch(url,{headers});if(!r.ok)throw Error(r.status);return {text:await r.text()}},async post(url,{headers,data}){const r=await fetch(url,{method:"POST",headers,body:new URLSearchParams(data)});if(!r.ok)throw Error(r.status);return {text:await r.text()}}}};
-const run=(file,iina)=>vm.runInNewContext(fs.readFileSync(path.join(src,file),"utf8"),{iina,setTimeout:timer,clearTimeout,require:p=>require(path.join(src,p)),console},{filename:file});
+const interval=(fn,ms)=>setInterval(()=>{if(!closed)fn()},ms);
+const mainAPI={file,console,core:{window:{loaded:true},audio,subtitle,pause:()=>props.pause=true,resume:()=>props.pause=false,seekTo:v=>props["time-pos"]=v,seek:v=>props["time-pos"]+=v},mpv:{getNumber:prop,getString:prop,getFlag:n=>!!prop(n)},playlist:{playPrevious:()=>props["playlist-pos"]--,playNext:()=>props["playlist-pos"]++},event:{on:(name,cb)=>events[name]=cb}};
+const globalAPI={file,utils:{open(){},exec(exe,args,cwd){if(exe.includes("scutil"))return Promise.resolve({status:0,stdout:"test-mac\n"});assert.equal(cwd,"@tmp/");return new Promise((resolve,reject)=>{proc=spawn("python3",args,{cwd:tmp,stdio:["ignore","pipe","pipe"]});let stderr="";proc.stderr.on("data",v=>stderr+=v);proc.on("error",reject);proc.on("exit",status=>resolve({status,stderr}));});}},console,menu:{item:(...args)=>args,addItem(){}}};
+const run=(file,iina)=>vm.runInNewContext(fs.readFileSync(path.join(src,file),"utf8"),{iina,setTimeout:timer,clearTimeout,setInterval:interval,clearInterval,require:p=>require(path.join(src,p)),console},{filename:file});
 async function waitFor(fn){for(let i=0;i<60;i++){if(await fn())return;await new Promise(r=>setTimeout(r,100))}throw Error("Timed out")}
 async function main(){
- run("global.js",globalAPI);run("main.js",mainAPI);events["iina.file-loaded"]();
+ run("global.js",globalAPI);run("main.js",mainAPI);
  await waitFor(async()=>{try{return (await fetch("http://127.0.0.1:8765/")).ok}catch{return false}});
  const endpoint="http://127.0.0.1:8765/api";
  const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json","X-IINA-Remote":"1",Origin:"http://evil.example"},body:'{"action":"state"}'});assert.equal(response.status,403);
- assert.equal((await fetch("http://127.0.0.1:8765/bridge/poll")).status,403);
+ assert.equal((await fetch("http://127.0.0.1:8765/bridge/poll")).status,404);
  assert.equal((await fetch(endpoint,{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:'{"action":"shell"}'})).status,400);
  const api=async(action,value,session)=>await(await fetch(endpoint,{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:JSON.stringify({action,value,session})})).json();
- const initial=await api("state");assert.equal(initial.state.title,"Example movie");
+ assert.equal((await api("state")).state.active,false);
+ events["iina.file-loaded"]();
+ const initial=await api("state");assert.equal(initial.state.title,"Example movie");assert.equal(initial.state.tracks.length,3);
  const session=initial.state.session;
  const commands=[["pause",undefined,()=>props.pause===true],["play",undefined,()=>props.pause===false],["skip",10,()=>props["time-pos"]===130],["skip",-10,()=>props["time-pos"]===120],["seek",600,()=>props["time-pos"]===600],["volume",35,()=>props.volume===35],["mute",undefined,()=>props.mute===true],["audio",2,()=>audio.id===2],["subtitle",3,()=>subtitle.id===3],["subtitle",0,()=>subtitle.id===0],["next",undefined,()=>props["playlist-pos"]===2],["previous",undefined,()=>props["playlist-pos"]===1]];
  for(const [action,value,check] of commands){const result=await api(action,value,session);assert.equal(result.accepted,true,JSON.stringify(result));assert(check(),action)}
  assert((await api("audio",99,session)).error);assert.equal(audio.id,2);
  assert((await api("volume",999,session)).error);assert.equal(props.volume,35);
+ events["iina.file-started"]();assert.equal((await api("state")).state.active,false);
  events["iina.file-loaded"]();
  const stale=await api("volume",90,session);assert(stale.error);assert.equal(props.volume,35);
  const html=await(await fetch("http://127.0.0.1:8765/")).text();
@@ -39,6 +54,6 @@ async function main(){
  new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
  assert.equal((await fetch("http://127.0.0.1:8765/icon.png")).headers.get("Content-Type"),"image/png");
  events["iina.window-will-close"]();assert.equal((await api("state")).state.active,false);
- console.log("PASS: plugin bridge, HTTP restrictions, HTML served and script parses, all commands, stale session and player close");
+ console.log("PASS: file bridge without iina.http or global messages, HTTP restrictions, HTML served and script parses, all commands, stale session and player close");
 }
-main().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{closed=true;if(proc)proc.kill();setTimeout(()=>process.exit(process.exitCode||0),100)});
+main().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{closed=true;if(proc)proc.kill();setTimeout(()=>{fs.rmSync(tmp,{recursive:true,force:true});process.exit(process.exitCode||0)},100)});

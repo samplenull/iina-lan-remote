@@ -1,26 +1,45 @@
-const { core, mpv, playlist, event, global } = iina;
+const { core, mpv, playlist, event, file, console } = iina;
 const id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
-let generation = 0;
-let closing = false;
-function report(preferred) {
-  if (!closing) global.postMessage("remote.register", { preferred: !!preferred });
+const prefix = "@tmp/lanremote-player-" + id;
+let generation = 0, ready = false, timer, lastRequest = "", focused = 0, lastLease = 0;
+function register(preferred) {
+  if (!ready) return;
+  if (preferred || !focused) focused = Date.now();
+  file.write(prefix + ".lease.json", JSON.stringify({ focused }));
+  lastLease = Date.now();
 }
-event.on("iina.window-main.changed", active => { if (active) report(true); });
-event.on("iina.file-loaded", () => { closing = false; generation++; report(true); });
-event.on("iina.window-will-close", () => {
-  closing = true; global.postMessage("remote.unregister", {});
+function stop() {
+  ready = false;
+  if (timer) { clearInterval(timer); timer = null; }
+  if (file.exists(prefix + ".lease.json")) file.delete(prefix + ".lease.json");
+}
+event.on("iina.window-main.changed", active => { if (active) register(true); });
+event.on("iina.file-started", () => { generation++; stop(); });
+event.on("iina.file-loaded", () => {
+  generation++;
+  ready = true;
+  register(true);
+  if (!timer) timer = setInterval(tick, 250);
 });
-setTimeout(() => { if (core.window.loaded) report(false); }, 500);
+event.on("iina.window-will-close", stop);
 const number = (name, fallback = 0) => {
   try { const n = mpv.getNumber(name); return Number.isFinite(n) ? n : fallback; }
   catch (_) { return fallback; }
 };
 function state() {
-  if (closing || !core.window.loaded || mpv.getFlag("idle-active")) return { active: false };
+  if (!ready || mpv.getFlag("idle-active")) return { active: false };
   const title = mpv.getString("media-title");
   if (!title) return { active: false };
-  const tracks = (mpv.getNative("track-list") || []).filter(t => t.type === "audio" || t.type === "sub")
-    .map(t => ({ id: t.id, type: t.type, title: t.title || "", lang: t.lang || "", codec: t.codec || "", selected: !!t.selected }));
+  const tracks = [];
+  // Use scalar properties rather than native mpv node objects.
+  const trackCount = Math.min(256, Math.max(0, number("track-list/count")));
+  for (let i = 0; i < trackCount; i++) {
+    const prefix = "track-list/" + i + "/";
+    const type = mpv.getString(prefix + "type");
+    if (type !== "audio" && type !== "sub") continue;
+    tracks.push({ id: number(prefix + "id"), type, title: mpv.getString(prefix + "title") || "",
+      lang: mpv.getString(prefix + "lang") || "", codec: mpv.getString(prefix + "codec") || "" });
+  }
   const pos = number("playlist-pos", -1), count = number("playlist-count");
   return {
     active: true, session: id + ":" + generation, title: String(title),
@@ -28,7 +47,7 @@ function state() {
     seekable: mpv.getFlag("seekable"), paused: mpv.getFlag("pause"),
     volume: number("volume"), maxVolume: Math.max(100, number("volume-max", 100)),
     muted: mpv.getFlag("mute"), tracks: tracks,
-    audio: Number(core.audio.id) || 0, subtitle: Number(core.subtitle.id) || 0,
+    audio: Number(mpv.getString("aid")) || 0, subtitle: Number(mpv.getString("sid")) || 0,
     previous: pos > 0, next: pos >= 0 && pos + 1 < count
   };
 }
@@ -64,9 +83,19 @@ function execute(request) {
   // IINA/mpv may apply changes asynchronously; the next browser poll reads actual state.
   return { accepted: true };
 }
-global.onMessage("remote.command", request => {
-  let reply;
-  try { reply = execute(request); }
-  catch (e) { reply = { error: String(e.message || e) }; }
-  global.postMessage("remote.reply", { id: request.id, result: reply });
-});
+function tick() {
+  if (!ready) return;
+  try {
+    if (Date.now() - lastLease > 5000) register(false);
+    const requestPath = prefix + ".request.json";
+    if (!file.exists(requestPath)) return;
+    const request = JSON.parse(file.read(requestPath, {}));
+    if (!request || !request.id || request.id === lastRequest) return;
+    lastRequest = request.id;
+    if (!Number.isFinite(request.deadline) || request.deadline < Date.now()) return;
+    let result;
+    try { result = execute(request); }
+    catch (e) { result = { error: String(e.message || e) }; }
+    file.write(prefix + ".reply.json", JSON.stringify({ id: request.id, result }));
+  } catch (e) { console.log("[LAN Remote] Mailbox: " + String(e)); }
+}

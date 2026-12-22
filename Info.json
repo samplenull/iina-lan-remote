@@ -1,7 +1,7 @@
 {
   "name": "IINA LAN Remote",
   "identifier": "local.iina.lanremote",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": {
     "name": "IINA LAN Remote"
   },
@@ -9,12 +9,8 @@
   "entry": "src/main.js",
   "globalEntry": "src/global.js",
   "permissions": [
-    "network-request",
     "file-system"
   ],
-  "allowedDomains": [
-    "127.0.0.1"
-  ],
   "ghRepo": "samplenull/iina-lan-remote",
-  "ghVersion": 1
+  "ghVersion": 2
 }
