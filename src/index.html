@@ -81,8 +81,8 @@ function clearPreview(){
 }
 async function updatePreview(s){
   if(!s.active||document.hidden||previewBusy)return;
-  if(previewSession===s.session&&Math.abs(s.position-previewPosition)<8)return;
-  if(Date.now()-previewStarted<9000)return;
+  if(previewSession===s.session&&Math.abs(s.position-previewPosition)<1)return;
+  if(Date.now()-previewStarted<3000)return;
   const session=s.session,position=s.position;
   previewBusy=true;previewStarted=Date.now();
   const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),7000);

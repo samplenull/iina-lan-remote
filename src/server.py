@@ -84,7 +84,7 @@ def exchange(req):
     finally:
         LOCK.release()
 PREVIEW_LOCK = threading.Lock()
-PREVIEW_INTERVAL = 5
+PREVIEW_INTERVAL = 3
 PREVIEW_LAST = 0
 PREVIEW_SESSION = None
 PREVIEW_BYTES = None

@@ -46,6 +46,8 @@ async function main(){
  const image=async session=>fetch("http://127.0.0.1:8765/preview",{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:JSON.stringify({session})});
  const first=await image(session);assert.equal(first.status,200);assert.equal(first.headers.get("Content-Type"),"image/jpeg");assert((await first.arrayBuffer()).byteLength>100);
  const second=await image(session);assert.equal(second.status,200);assert.equal(screenshots,1);
+ await new Promise(r=>setTimeout(r,3100));
+ const refreshed=await image(session);assert.equal(refreshed.status,200);assert.equal(screenshots,2);
  assert.equal((await image("invalid-session")).status,204);
  assert.equal((await api("preview",undefined,session)).error,"Invalid command");
  assert.equal((await fetch("http://127.0.0.1:8765/preview")).status,404);
