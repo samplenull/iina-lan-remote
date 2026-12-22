@@ -18,7 +18,9 @@ HTML = sys.argv[4].encode()
 ICON = sys.argv[5].encode()  # Base64-encoded PNG, decoded on request.
 PARENT = os.getppid()
 ROOT = Path.cwd()
-LOCK = threading.Lock()
+COMMAND_LOCK = threading.Lock()
+BACKGROUND_LOCK = threading.Lock()
+LAST_COMMAND = 0
 LEASE_TTL = 15
 PLAYER_NAME = re.compile(r"lanremote-player-[a-z0-9-]+\.lease\.json$")
 
@@ -103,6 +105,9 @@ def list_players():
                             "loading": bool(lease.get("loading")), "playing": lease.get("playing") is True, "focused": lease["focused"]})
     return sorted(players, key=lambda p: (p["focused"], p["id"]), reverse=True)
 
+def player_available(player):
+    return bool(re.fullmatch(r"[a-z0-9-]{1,80}", player)) and fresh(ROOT / ("lanremote-player-" + player + ".lease.json"))
+
 def choose_player(players, current, manual):
     known = {p["id"] for p in players}
     if manual and current in known:
@@ -123,27 +128,33 @@ def atomic_json(path, data):
         temp.unlink(missing_ok=True)
 
 def exchange(req):
-    # Only one outstanding request; player timers and HTTP handlers never
-    # execute arbitrary paths supplied by a client.
-    if not LOCK.acquire(timeout=2):
-        return 503, {"error": "Busy"}
+    # Separate mailboxes let a command overtake pending state or preview work.
+    global LAST_COMMAND
+    action=req["action"]
+    is_command=action not in ("state","preview")
+    lock=COMMAND_LOCK if is_command else BACKGROUND_LOCK
+    if action=="preview" and (COMMAND_LOCK.locked() or time.monotonic()-LAST_COMMAND<0.5):
+        return 204, {}
+    acquired=lock.acquire(blocking=False) if action=="preview" else lock.acquire(timeout=2)
+    if not acquired:
+        return (204,{}) if action=="preview" else (503,{"error":"Busy"})
     try:
-        players = list_players()
-        known = {p["id"] for p in players}
-        is_state = req["action"] == "state"
+        is_state = action == "state"
         if is_state:
+            players = list_players()
             # Only discovery may select a fallback; playback commands never do.
             selected = choose_player(players, req.get("player"), req.get("manual", False))
         else:
             session = req.get("session") or ""
             selected = session.partition(":")[0]
-            if selected not in known or (req.get("player") is not None and req["player"] != selected):
+            if not player_available(selected) or (req.get("player") is not None and req["player"] != selected):
                 return 200, {"error": "Selected player is no longer available"}
         if not selected:
             return 200, {"state": {"active": False}, "players": players, "player": None}
-        if req["action"] not in ("state", "preview"):
+        if is_command:
+            LAST_COMMAND=time.monotonic()
             AWAKE.renew()
-        prefix = "lanremote-player-" + selected
+        prefix = "lanremote-player-" + selected + (".command" if is_command else "")
         request_path = ROOT / (prefix + ".request.json")
         reply_path = ROOT / (prefix + ".reply.json")
         deadline = time.monotonic() + 2.5
@@ -157,7 +168,7 @@ def exchange(req):
                     if is_state:
                         result.update({"players": players, "player": selected})
                     return 200, result
-                time.sleep(0.04)
+                time.sleep(0.015 if is_command else 0.04)
             if is_state:
                 return 200, {"state": {"active": False}, "players": list_players(), "player": selected}
             return 503, {"error": "IINA not responding"}
@@ -165,7 +176,8 @@ def exchange(req):
             request_path.unlink(missing_ok=True)
             reply_path.unlink(missing_ok=True)
     finally:
-        LOCK.release()
+        if is_command: LAST_COMMAND=time.monotonic()
+        lock.release()
 PREVIEW_LOCK = threading.Lock()
 PREVIEW_INTERVAL = 3
 PREVIEW_LAST = 0
@@ -212,6 +224,7 @@ def preview(session):
         try:
             status, result = exchange({"id":rid, "action":"preview", "session":session})
             if status != 200 or not result.get("accepted"):
+                if status==204: PREVIEW_LAST=0
                 return 204, b""
             until = time.monotonic() + 1.5
             while time.monotonic() < until:

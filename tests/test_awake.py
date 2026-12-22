@@ -61,7 +61,7 @@ class ActivityHTTPTest(unittest.TestCase):
     def test_only_foreground_activity_and_targeted_commands_renew(self):
         awake = Mock()
         players = [{"id": "win-1", "playing": False, "title": "Video", "focused": 1, "loading": False}]
-        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "ROOT", Path(tmp)), patch.object(server, "AWAKE", awake), patch.object(server, "list_players", return_value=players), patch.object(server, "preview", return_value=(204, b"")):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "ROOT", Path(tmp)), patch.object(server, "AWAKE", awake), patch.object(server, "list_players", return_value=players), patch.object(server, "player_available", side_effect=lambda player: player=="win-1"), patch.object(server, "preview", return_value=(204, b"")):
             httpd = server.Server(("127.0.0.1", 0), server.Handler)
             original_port = server.PORT
             server.PORT = httpd.server_port
@@ -105,6 +105,34 @@ class ActivityHTTPTest(unittest.TestCase):
                 httpd.server_close()
                 thread.join(timeout=2)
                 server.PORT = original_port
+
+
+class PriorityTest(unittest.TestCase):
+    def test_command_does_not_wait_for_background_request(self):
+        players = [{"id":"win-1","playing":True,"title":"Video","focused":1,"loading":False}]
+        started, release = threading.Event(), threading.Event()
+        replies = {}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server, "ROOT", Path(tmp)), patch.object(server, "list_players", return_value=players), patch.object(server, "player_available", side_effect=lambda player: player=="win-1"), patch.object(server, "AWAKE"):
+            def publish(path, req):
+                if req["action"]=="state":
+                    started.set()
+                    if not release.wait(3):
+                        raise TimeoutError("background blocked command")
+                dest=path.with_name(path.name.replace(".request.json", ".reply.json"))
+                dest.write_text(json.dumps({"id":req["id"],"result":{"state":{"active":True}} if req["action"]=="state" else {"accepted":True}}))
+            with patch.object(server, "atomic_json", side_effect=publish):
+                background=threading.Thread(target=lambda:replies.update(state=server.exchange({"id":"state-id","action":"state"})))
+                background.start()
+                try:
+                    self.assertTrue(started.wait(1))
+                    status,result=server.exchange({"id":"command-id","action":"pause","session":"win-1:1"})
+                    self.assertEqual(status,200)
+                    self.assertTrue(result["accepted"])
+                    self.assertTrue(background.is_alive())
+                finally:
+                    release.set()
+                    background.join(3)
+            self.assertEqual(replies["state"][0],200)
 
 
 if __name__ == "__main__":

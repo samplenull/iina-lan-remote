@@ -45,7 +45,7 @@ IINA's JavaScript plugin API exposes playback commands but no general HTTP
 listener for serving the HTML page. The global plugin launches a tiny
 standard-library Python HTTP helper with `iina.utils.exec`. The helper serves
 the page and exchanges commands and replies with a selected player through
-atomic JSON files in the plugin's temporary directory. There are no
+atomic JSON files in the plugin's temporary directory. Separate command and background mailboxes prioritize playback controls. The player checks commands every 100 ms; track metadata is cached for 10 seconds and window/playlist details for 3 seconds, invalidated by relevant commands or media changes. Preview capture is opportunistic and yields to commands. The web controls optimistically update on input and reconcile with authoritative player state. There are no
 `iina.http` calls or messages between JavaScript contexts. The player polls its
 mailbox on its own IINA timer while media is loading or loaded. This avoids the
 asynchronous JS-context bridge used by the experimental 0.1.1, which crashed

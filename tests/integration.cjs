@@ -14,10 +14,11 @@ const props={"idle-active":false,"media-title":"Example movie","time-pos":120,du
 const tracks=[{id:1,type:"audio",lang:"en",title:"English",codec:"aac"},{id:2,type:"audio",lang:"uk",title:"Ukrainian",codec:"aac"},{id:3,type:"sub",lang:"en",title:"English"}];
 const audio={id:1}, subtitle={id:0};
 Object.defineProperties(audio,{volume:{get:()=>props.volume,set:v=>props.volume=v},muted:{get:()=>props.mute,set:v=>props.mute=v}});
+let trackReads=0;
 function prop(n){
  if(n==="aid")return String(audio.id);
  if(n==="sid")return String(subtitle.id);
- if(n==="track-list/count")return tracks.length;
+ if(n==="track-list/count"){trackReads++;return tracks.length;}
  const m=n.match(/^track-list\/(\d+)\/(.+)$/);
  if(m)return tracks[Number(m[1])]?.[m[2]];
  return props[n];
@@ -43,6 +44,17 @@ async function main(){
  events["iina.file-loaded"]();
  const initial=await api("state");assert.equal(initial.state.title,"Example movie");assert.equal(initial.state.tracks.length,3);assert.equal(initial.state.maxVolume,200);
  const session=initial.state.session;
+ const initialTrackReads=trackReads;
+ await api("state");await api("state");
+ assert.equal(trackReads,initialTrackReads,"Repeated state polls reuse track metadata");
+ const fastStarted=Date.now();
+ assert.equal((await api("pause",undefined,session)).accepted,true);
+ assert.equal(props.pause,true);
+ assert.equal((await api("play",undefined,session)).accepted,true);
+ assert.equal(props.pause,false);
+ assert.equal(trackReads,initialTrackReads,"Play/pause never enumerate tracks");
+ console.log("Mock play+pause round trip (ms):",Date.now()-fastStarted);
+ await new Promise(r=>setTimeout(r,550));
  const image=async session=>fetch("http://127.0.0.1:8765/preview",{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:JSON.stringify({session})});
  const first=await image(session);assert.equal(first.status,200);assert.equal(first.headers.get("Content-Type"),"image/jpeg");assert((await first.arrayBuffer()).byteLength>100);
  const second=await image(session);assert.equal(second.status,200);assert.equal(screenshots,1);
@@ -57,7 +69,7 @@ async function main(){
  assert((await api("fullscreen","true",session)).error);
  assert.equal(mainAPI.core.window.fullscreen,false);
  mainAPI.core.window.fullscreen=true;
- assert.equal((await api("state")).state.fullscreen,true);
+ await waitFor(async()=> (await api("state")).state.fullscreen===true);
  mainAPI.core.window.fullscreen=false;
  assert((await api("audio",99,session)).error);assert.equal(audio.id,2);
  assert((await api("volume",201,session)).error);assert.equal(props.volume,35);
@@ -68,6 +80,22 @@ async function main(){
  assert(html.includes('id="fullscreen"'));assert(html.includes('id="seek"'));assert(html.includes('id="subtitle"'));
  const browserCode=html.match(/<script>([\s\S]*?)<\/script>/)[1];
  new vm.Script(browserCode);
+ // Exercise the real UI command functions with an unresolved network request.
+ const uiContext={assert,state:null,selectedPlayer:"win",selectionRevision:0,commandRevision:0,lastControl:0,commands:[],fullscreenIntent:null,commandBusy:false,pollBusy:true,pollTimer:null,clearTimeout(){},schedule(){},nextTurn:()=>new Promise(r=>setImmediate(r)),calls:[],pending:[],$:()=>({textContent:""})};
+ uiContext.render=s=>uiContext.state=s;
+ uiContext.api=(action,value)=>{uiContext.calls.push({action,value});return new Promise(resolve=>uiContext.pending.push(resolve))};
+ await vm.runInNewContext(browserCode.slice(browserCode.indexOf("function optimistic("),browserCode.indexOf('$("player").onchange='))+`
+(async()=>{
+ state={active:true,session:"win:1",paused:false,position:20,duration:100,volume:50};
+ send("pause");assert.equal(state.paused,true);
+ assert.equal(calls.length,1);assert.equal(calls[0].action,"pause");
+ send("play");assert.equal(state.paused,false);
+ send("skip",10);send("skip",10);assert.equal(state.position,40);
+ send("volume",60);send("volume",70);assert.equal(state.volume,70);
+ for(let i=0;i<8&&(pending.length||commands.length||commandBusy);i++){if(pending.length)pending.shift()({accepted:true});await nextTurn()}
+ assert.deepEqual(calls.map(c=>c.action).join(","),"pause,play,skip,skip,volume");
+ assert.equal(calls[calls.length-1].value,70);
+})()`,uiContext);
  const labels=vm.runInNewContext(browserCode.slice(browserCode.indexOf("const languageNames"),browserCode.indexOf("function format"))+"\n[trackLabel({id:2,title:'MTV / Weird Dub',lang:'rus',codec:'ac3'}),trackLabel({id:3,title:'Unpredictable title',lang:'custom-value'}),displayLanguage('eng')]");
  assert.equal(labels[0],"MTV / Weird Dub · Russian · ac3");assert.equal(labels[1],"Unpredictable title · custom-value");assert.equal(labels[2],"English");
  assert.equal((await fetch("http://127.0.0.1:8765/icon.png")).headers.get("Content-Type"),"image/png");

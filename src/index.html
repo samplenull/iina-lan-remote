@@ -79,7 +79,9 @@ button svg{width:25px;height:25px;display:block}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-let state=null, busy=false, pollTimer, dragging=new Set(), tracksSignature="";
+let state=null, pollBusy=false, commandBusy=false, pollTimer, dragging=new Set(), tracksSignature="";
+let commandRevision=0,lastControl=0;
+let commands=[], fullscreenIntent=null;
 let selectedPlayer=null, manualPlayer=null, selectionRevision=0, playerSignature="", availablePlayers=[];
 let activityRevision=1, acknowledgedActivity=0;
 try{selectedPlayer=localStorage.getItem("iinaRemotePlayer")||null;manualPlayer=localStorage.getItem("iinaRemoteManualPlayer")||null}catch(_){}
@@ -88,6 +90,7 @@ function rememberManual(id){
   try{if(id)localStorage.setItem("iinaRemoteManualPlayer",id);else localStorage.removeItem("iinaRemoteManualPlayer")}catch(_){}
 }
 function rememberPlayer(id){
+  if(id===selectedPlayer)return;
   selectedPlayer=id;
   try{if(id)localStorage.setItem("iinaRemotePlayer",id);else localStorage.removeItem("iinaRemotePlayer")}catch(_){}
 }
@@ -110,7 +113,13 @@ function renderDiscovery(result){
   picker.value=manualPlayer||"";
   picker.disabled=availablePlayers.length===0;
   $("player-picker").hidden=availablePlayers.length<2&&!manualPlayer;
-  render(result.state);
+  const actual=result.state;
+  if(fullscreenIntent){
+    if(actual.session!==fullscreenIntent.session||actual.fullscreen===fullscreenIntent.value||Date.now()>=fullscreenIntent.until)fullscreenIntent=null;
+    else actual.fullscreen=fullscreenIntent.value;
+  }
+  render(actual);
+  if(actual.active)updatePreview(actual);
 }
 
 let previewURL="", previewSession="", previewPosition=-1, previewStarted=0, previewBusy=false;
@@ -121,7 +130,7 @@ function clearPreview(){
   $("hero").classList.remove("has-frame");$("preview").removeAttribute("src");
 }
 async function updatePreview(s){
-  if(!s.active||document.hidden||previewBusy)return;
+  if(!s.active||document.hidden||previewBusy||commandBusy||commands.length||Date.now()-lastControl<500)return;
   if(previewSession===s.session&&Math.abs(s.position-previewPosition)<1)return;
   if(Date.now()-previewStarted<3000)return;
   const session=s.session,position=s.position;
@@ -191,29 +200,72 @@ function render(s){
   if(signature!==tracksSignature){options($("audio"),s.tracks.filter(t=>t.type==="audio"),false);options($("subtitle"),s.tracks.filter(t=>t.type==="sub"),true);tracksSignature=signature}
   $("audio").value=String(s.audio);$("subtitle").value=String(s.subtitle);
   $("audio").disabled=!s.tracks.some(t=>t.type==="audio");$("subtitle").disabled=!s.tracks.some(t=>t.type==="sub")&&!s.subtitle;
-  updatePreview(s);
 }
 function offline(){state=null;dragging.clear();clearPreview();showStatus(false,"Disconnected");$("title").textContent="Waiting for IINA";for(const el of document.querySelectorAll("button,input,select"))el.disabled=true}
 function schedule(delay){clearTimeout(pollTimer);if(!document.hidden)pollTimer=setTimeout(poll,delay)}
 async function poll(){
-  if(busy||document.hidden)return;
-  busy=true;
-  const revision=selectionRevision, activity=activityRevision;
-  try{const result=await api("state",undefined,undefined,manualPlayer||selectedPlayer,!!manualPlayer||dragging.size>0,activity!==acknowledgedActivity);acknowledgedActivity=activity;if(revision===selectionRevision){if(result.state)renderDiscovery(result);else throw Error(result.error||"No state")}}
-  catch(e){if(revision===selectionRevision)offline()}
-  finally{busy=false;schedule(revision!==selectionRevision?0:state?.active?900:1800);drain()}
+  if(document.hidden)return;
+  if(pollBusy||commandBusy||commands.length){schedule(100);return}
+  pollBusy=true;
+  const revision=selectionRevision, actionRevision=commandRevision, activity=activityRevision;
+  const current=()=>revision===selectionRevision&&actionRevision===commandRevision;
+  try{
+    const result=await api("state",undefined,undefined,manualPlayer||selectedPlayer,!!manualPlayer||dragging.size>0,activity!==acknowledgedActivity);
+    acknowledgedActivity=activity;
+    if(current()){if(result.state)renderDiscovery(result);else throw Error(result.error||"No state")}
+  }catch(e){if(current())offline()}
+  finally{
+    pollBusy=false;
+    schedule(current()?(state?.active?(state.paused?1500:900):1800):120);
+  }
 }
-let queued=null;
-async function send(action,value){
+function optimistic(action,value){
+  if(!state?.active)return;
+  const s={...state};
+  switch(action){
+    case "play":s.paused=false;break;
+    case "pause":s.paused=true;break;
+    case "skip":s.position=Math.max(0,Math.min(s.duration||Infinity,s.position+value));break;
+    case "seek":s.position=value;break;
+    case "volume":s.volume=value;break;
+    case "mute":s.muted=!s.muted;break;
+    case "fullscreen":s.fullscreen=value;fullscreenIntent={session:s.session,value,until:Date.now()+2500};break;
+    case "audio":s.audio=value;break;
+    case "subtitle":s.subtitle=value;break;
+    default:return;
+  }
+  render(s);
+}
+function send(action,value){
   if(!state?.active)return;
   const job={action,value,session:state.session,player:selectedPlayer,revision:selectionRevision};
-  if(busy){queued=job;setTimeout(drain,40);return}
-  busy=true;clearTimeout(pollTimer);
-  try{const result=await api(job.action,job.value,job.session,job.player);if(job.revision===selectionRevision){$("message").textContent=result.error||"";if(result.state)render(result.state)}}
-  catch(e){if(job.revision===selectionRevision){$("message").textContent=e.message;offline()}}
-  finally{busy=false;schedule(job.revision===selectionRevision?180:0);drain()}
+  const last=commands[commands.length-1];
+  // Slider changes can replace an unsent value; discrete commands must stay ordered.
+  if(last&&last.session===job.session&&last.action===action&&["seek","volume"].includes(action))commands[commands.length-1]=job;
+  else if(commands.length<24)commands.push(job);
+  else return;
+  commandRevision++;lastControl=Date.now();
+  optimistic(action,value);
+  drain();
 }
-function drain(){if(!queued)return;if(busy){setTimeout(drain,40);return}const q=queued;queued=null;if(state?.session===q.session&&q.revision===selectionRevision)send(q.action,q.value)}
+async function drain(){
+  if(commandBusy)return;
+  while(commands.length){
+    const job=commands.shift();
+    if(job.revision!==selectionRevision||state?.session!==job.session)continue;
+    commandBusy=true;clearTimeout(pollTimer);
+    try{
+      const result=await api(job.action,job.value,job.session,job.player);
+      if(job.revision===selectionRevision&&result.error){
+        fullscreenIntent=null;$("message").textContent=result.error;commands=[];break;
+      }
+      if(job.revision===selectionRevision)$("message").textContent="";
+    }catch(e){
+      if(job.revision===selectionRevision){fullscreenIntent=null;$("message").textContent=e.message;commands=[];break}
+    }finally{commandBusy=false;lastControl=Date.now()}
+  }
+  schedule(120);
+}
 $("player").onchange=e=>{
   const target=e.target.value||null;
   if(target===manualPlayer)return;
@@ -221,11 +273,11 @@ $("player").onchange=e=>{
   activityRevision++;
   rememberManual(target);
   if(target)rememberPlayer(target);
-  queued=null;
+  commands=[];fullscreenIntent=null;
   $("message").textContent="";
   render({active:false});
   $("title").textContent="Switching player…";
-  if(!busy)schedule(0);
+  schedule(0);
 };
 $("fullscreen").onclick=()=>send("fullscreen",!state?.fullscreen);
 $("play").onclick=()=>send(state?.paused?"play":"pause");
