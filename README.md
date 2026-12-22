@@ -1,14 +1,15 @@
-# IINA LAN Remote 0.1.0
+# IINA LAN Remote
 
 A minimal browser remote for IINA, for use on a trusted home network. No external
 services, npm packages, iOS app or account are required at runtime.
 
 ## Install (macOS)
 
-1. Build the package by running `python3 build.py` from the repository root.
-   Make sure IINA's plugin system is enabled. Open the resulting .iinaplgz archive with
-   IINA and accept the file-system and network-request permissions. The package
-   is built for the plugin API documented by IINA in December 2026.
+1. Enable IINA's plugin system, open Settings → Plugins, and install from GitHub using
+   `https://github.com/samplenull/iina-lan-remote`. Alternatively, install the
+   .iinaplgz package from [Releases](https://github.com/samplenull/iina-lan-remote/releases).
+   Accept the file-system and network-request permissions. If upgrading the original
+   experimental 0.1.0, reinstall once so IINA records the GitHub update metadata.
 2. Python 3 must be available at /opt/homebrew/bin/python3,
    /usr/local/bin/python3 or /usr/bin/python3. If unsure, run
    `python3 --version` in Terminal. If Apple's shim prompts for Command Line
@@ -60,7 +61,9 @@ mpv commands, file-opening endpoint, or directory access are exposed.
     node tests/integration.cjs
 
 The build packs the plugin with Info.json at archive root, and embeds the Python
-and HTML source into assets.js so IINA does not need an absolute plugin path.
+and HTML source into src/assets.js so IINA does not need an absolute plugin path.
+The generated assets file is committed intentionally: this lets IINA install
+directly from the repository if no release package is available.
 The integration test launches the real HTTP helper and both plugin scripts using
 a mocked IINA API, verifies every command, out-of-date media sessions, rejection
 of invalid/cross-origin commands, HTML delivery, icon and player close. It does
@@ -72,3 +75,17 @@ first, then from iPhone, then try each command. IINA plugin log has startup
 diagnostics. If the port is unavailable, close IINA fully, wait up to 30 seconds,
 then reopen. Reloading the plugin without quitting IINA may leave an old helper
 for up to 30 seconds.
+
+## Publishing updates
+
+The root `Info.json` is the only version manifest. Increment both its
+`version` and monotonically increasing integer `ghVersion` for each release.
+After changing source files, run `python3 build.py` and commit the regenerated
+`src/assets.js` along with the source. Push to `main`.
+
+The Release workflow runs on manifest changes in main (or can be run manually),
+builds the archive, validates that generated assets match the committed file,
+runs the integration tests, and publishes `v<version>` with the .iinaplgz asset.
+Existing versions are not overwritten. IINA checks the root manifest for new
+versions and downloads the package from the latest GitHub Release.
+Allow the workflow to finish before updating a client.

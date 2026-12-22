@@ -1,0 +1,50 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [Info.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: plugin-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build and test
+        id: build
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import json; print(json.load(open("Info.json"))["version"])')"
+          package="IINA-LAN-Remote-${version}.iinaplgz"
+          python3 build.py "$package"
+          git diff --exit-code -- src/assets.js
+          node tests/integration.cjs
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+
+      - name: Publish package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
+          PACKAGE: ${{ steps.build.outputs.package }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite it."
+            exit 0
+          fi
+          gh release create "$tag" "$PACKAGE" --target "$GITHUB_SHA" --title "$tag" --generate-notes --latest

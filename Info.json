@@ -1,0 +1,20 @@
+{
+  "name": "IINA LAN Remote",
+  "identifier": "local.iina.lanremote",
+  "version": "0.1.1",
+  "author": {
+    "name": "IINA LAN Remote"
+  },
+  "description": "Local browser remote for IINA. No account, no internet.",
+  "entry": "src/main.js",
+  "globalEntry": "src/global.js",
+  "permissions": [
+    "network-request",
+    "file-system"
+  ],
+  "allowedDomains": [
+    "127.0.0.1"
+  ],
+  "ghRepo": "samplenull/iina-lan-remote",
+  "ghVersion": 1
+}
