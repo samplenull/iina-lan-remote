@@ -31,6 +31,7 @@ jobs:
           package="IINA-LAN-Remote-${version}.iinaplgz"
           python3 build.py "$package"
           git diff --exit-code -- src/assets.js
+          python3 -m unittest discover -s tests -p "test_*.py"
           node tests/integration.cjs
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "package=$package" >> "$GITHUB_OUTPUT"

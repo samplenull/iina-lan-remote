@@ -39,6 +39,57 @@ def server_alive():
     data = read_json(lease)
     return fresh(lease) and isinstance(data, dict) and data.get("run") == RUN
 
+# A single temporary display-power assertion, shared across all remote clients.
+# -w ties the assertion to this helper if it exits unexpectedly.
+class AwakeLease:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.process = None
+        self.deadline = 0
+        self.closed = False
+
+    def renew(self):
+        if sys.platform != "darwin":
+            return
+        with self.lock:
+            if self.closed:
+                return
+            self.deadline = time.monotonic() + 1800
+            if self.process is not None and self.process.poll() is None:
+                return
+            try:
+                self.process = subprocess.Popen(
+                    ["/usr/bin/caffeinate", "-d", "-w", str(os.getpid())],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL)
+            except OSError:
+                self.process = None
+
+    def _stop(self):
+        process, self.process = self.process, None
+        self.deadline = 0
+        if process is not None and process.poll() is None:
+            try:
+                process.terminate()
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            except ProcessLookupError:
+                pass
+
+    def expire(self):
+        with self.lock:
+            if self.process is not None and time.monotonic() >= self.deadline:
+                self._stop()
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self._stop()
+
+AWAKE = AwakeLease()
+
 def list_players():
     players = []
     for path in ROOT.glob("lanremote-player-*.lease.json"):
@@ -90,6 +141,8 @@ def exchange(req):
                 return 200, {"error": "Selected player is no longer available"}
         if not selected:
             return 200, {"state": {"active": False}, "players": players, "player": None}
+        if req["action"] not in ("state", "preview"):
+            AWAKE.renew()
         prefix = "lanremote-player-" + selected
         request_path = ROOT / (prefix + ".request.json")
         reply_path = ROOT / (prefix + ".reply.json")
@@ -278,6 +331,9 @@ class Handler(BaseHTTPRequestHandler):
             manual = req.get("manual", player is not None)
             if type(manual) is not bool:
                 raise ValueError()
+            activity = req.get("activity", False)
+            if type(activity) is not bool:
+                raise ValueError()
             value = req.get("value")
             if action == "fullscreen" and type(value) is not bool:
                 raise ValueError()
@@ -285,6 +341,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError()
         except (ValueError, TypeError, KeyError):
             return self.send(400, {"error":"Invalid command"})
+        if action == "state" and activity:
+            AWAKE.renew()
         rid = uuid.uuid4().hex
         req = {"id":rid,"action":action,"value":value,"session":req.get("session"),"player":player,"manual":manual}
         status, result = exchange(req)
@@ -302,6 +360,7 @@ if __name__ == "__main__":
         last_cleanup = 0
         while os.getppid() == PARENT and server_alive():
             server.handle_request()
+            AWAKE.expire()
             if time.monotonic() - last_cleanup > 60:
                 last_cleanup = time.monotonic()
                 for path in ROOT.glob("lanremote-preview-*.jpg"):
@@ -311,4 +370,5 @@ if __name__ == "__main__":
                     except OSError:
                         pass
     finally:
+        AWAKE.close()
         server.server_close()

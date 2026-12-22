@@ -31,6 +31,7 @@ services, npm packages, iOS app or account are required at runtime.
 - Playback state, play/pause, seek slider, ±10 seconds.
 - Previous/next playlist item.
 - Fullscreen toggle for the selected Mac player window, with live state synchronization.
+- Opening or returning to the remote and issuing playback commands renew a 30-minute display-awake lease through macOS `caffeinate -d`. Background polling and previews never renew it; the assertion ends on timeout or helper shutdown. It does not unlock a locked Mac.
 - Full-width volume slider (uses IINA's configured maximum) and mute.
 - Audio track and subtitle picker; subtitles can be disabled.
 - Automatic retry and disabled controls when disconnected or no video is open.
@@ -63,6 +64,7 @@ mpv commands, file-opening endpoint, or directory access are exposed.
 ## Build / test
 
     python3 build.py
+    python3 -m unittest discover -s tests -p "test_*.py"
     node tests/integration.cjs
 
 The build packs the plugin with Info.json at archive root, and embeds the Python

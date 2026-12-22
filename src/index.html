@@ -81,6 +81,7 @@ button svg{width:25px;height:25px;display:block}
 const $=id=>document.getElementById(id);
 let state=null, busy=false, pollTimer, dragging=new Set(), tracksSignature="";
 let selectedPlayer=null, manualPlayer=null, selectionRevision=0, playerSignature="", availablePlayers=[];
+let activityRevision=1, acknowledgedActivity=0;
 try{selectedPlayer=localStorage.getItem("iinaRemotePlayer")||null;manualPlayer=localStorage.getItem("iinaRemoteManualPlayer")||null}catch(_){}
 function rememberManual(id){
   manualPlayer=id;
@@ -148,10 +149,10 @@ function trackLabel(t){
 }
 function format(value){const s=Math.max(0,Math.floor(value||0));return (s>=3600?Math.floor(s/3600)+":"+String(Math.floor(s/60)%60).padStart(2,"0"):Math.floor(s/60))+":"+String(s%60).padStart(2,"0")}
 function showStatus(live, text){$("status").dataset.live=String(live);$("connection").textContent=text}
-async function api(action,value,session,player,manual){
+async function api(action,value,session,player,manual,activity){
   const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),5000);
   try{
-    const response=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json","X-IINA-Remote":"1"},body:JSON.stringify({action,value,session,player,manual}),signal:controller.signal,cache:"no-store"});
+    const response=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json","X-IINA-Remote":"1"},body:JSON.stringify({action,value,session,player,manual,activity}),signal:controller.signal,cache:"no-store"});
     const result=await response.json();
     if(!response.ok)throw Error(result.error||"Connection failed");
     return result;
@@ -197,8 +198,8 @@ function schedule(delay){clearTimeout(pollTimer);if(!document.hidden)pollTimer=s
 async function poll(){
   if(busy||document.hidden)return;
   busy=true;
-  const revision=selectionRevision;
-  try{const result=await api("state",undefined,undefined,manualPlayer||selectedPlayer,!!manualPlayer||dragging.size>0);if(revision===selectionRevision){if(result.state)renderDiscovery(result);else throw Error(result.error||"No state")}}
+  const revision=selectionRevision, activity=activityRevision;
+  try{const result=await api("state",undefined,undefined,manualPlayer||selectedPlayer,!!manualPlayer||dragging.size>0,activity!==acknowledgedActivity);acknowledgedActivity=activity;if(revision===selectionRevision){if(result.state)renderDiscovery(result);else throw Error(result.error||"No state")}}
   catch(e){if(revision===selectionRevision)offline()}
   finally{busy=false;schedule(revision!==selectionRevision?0:state?.active?900:1800);drain()}
 }
@@ -217,6 +218,7 @@ $("player").onchange=e=>{
   const target=e.target.value||null;
   if(target===manualPlayer)return;
   selectionRevision++;
+  activityRevision++;
   rememberManual(target);
   if(target)rememberPlayer(target);
   queued=null;
@@ -240,7 +242,8 @@ for(const id of ["seek","volume"]){
   el.addEventListener("change",()=>{const value=Number(el.value), session=gestureSession;gestureSession=null;dragging.delete(id);if(session===state?.session)send(id,value)});
   el.addEventListener("pointercancel",()=>{gestureSession=null;pointerActive=false;dragging.delete(id);if(state)render(state)});
 }
-document.addEventListener("visibilitychange",()=>{if(document.hidden)clearTimeout(pollTimer);else schedule(0)});
-window.addEventListener("pageshow",()=>schedule(0));poll();
+function remoteOpened(){if(!document.hidden){activityRevision++;schedule(0)}}
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearTimeout(pollTimer);else remoteOpened()});
+window.addEventListener("pageshow",remoteOpened);poll();
 </script>
 </body></html>
