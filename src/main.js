@@ -1,4 +1,4 @@
-const { core, mpv, playlist, event, file, console } = iina;
+const { core, mpv, playlist, event, file, console, utils } = iina;
 const id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
 const prefix = "@tmp/lanremote-player-" + id;
 let generation = 0, ready = false, timer, lastRequest = "", focused = 0, lastLease = 0;
@@ -55,6 +55,13 @@ function execute(request) {
   const s = state();
   if (request.action === "state") return { state: s };
   if (!s.active || request.session !== s.session) return { error: "Playback changed. Refresh and try again.", state: s };
+  if (request.action === "preview") {
+    if (!/^[a-f0-9]{32}$/.test(request.id)) throw Error("Invalid preview ID");
+    const path = utils.resolvePath("@tmp/lanremote-preview-" + request.id + ".jpg");
+    if (!path) throw Error("Preview path unavailable");
+    mpv.command("screenshot-to-file", [path, "video"]);
+    return { accepted: true };
+  }
   const v = request.value;
   switch (request.action) {
     case "play": core.resume(); break;

@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 import sys
+import subprocess
 import threading
 import time
 import uuid
@@ -82,6 +83,83 @@ def exchange(req):
             reply_path.unlink(missing_ok=True)
     finally:
         LOCK.release()
+PREVIEW_LOCK = threading.Lock()
+PREVIEW_INTERVAL = 5
+PREVIEW_LAST = 0
+PREVIEW_SESSION = None
+PREVIEW_BYTES = None
+
+def jpeg_dimensions(data):
+    # Read JPEG SOF dimensions without decoding, to avoid upscaling small frames.
+    if len(data) < 4 or data[:2] != b"\xff\xd8" or data[-2:] != b"\xff\xd9":
+        return None
+    i = 2
+    while i + 4 <= len(data):
+        if data[i] != 255:
+            return None
+        while i < len(data) and data[i] == 255:
+            i += 1
+        if i >= len(data):
+            return None
+        marker = data[i]
+        i += 1
+        if marker in (0xD8, 0xD9, 0xDA):
+            return None
+        n = int.from_bytes(data[i:i+2], "big")
+        if n < 2 or i+n > len(data):
+            return None
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF) and n >= 8:
+            return int.from_bytes(data[i+5:i+7], "big"), int.from_bytes(data[i+3:i+5], "big")
+        i += n
+    return None
+
+def preview(session):
+    global PREVIEW_LAST, PREVIEW_SESSION, PREVIEW_BYTES
+    if not PREVIEW_LOCK.acquire(blocking=False):
+        return 204, b""
+    try:
+        if time.monotonic() - PREVIEW_LAST < PREVIEW_INTERVAL:
+            return (200, PREVIEW_BYTES) if PREVIEW_SESSION == session and PREVIEW_BYTES else (204, b"")
+        PREVIEW_LAST = time.monotonic()
+        PREVIEW_SESSION = session
+        PREVIEW_BYTES = None
+        rid = uuid.uuid4().hex
+        original = ROOT / ("lanremote-preview-" + rid + ".jpg")
+        resized = ROOT / ("lanremote-preview-" + rid + "-small.jpg")
+        try:
+            status, result = exchange({"id":rid, "action":"preview", "session":session})
+            if status != 200 or not result.get("accepted"):
+                return 204, b""
+            until = time.monotonic() + 1.5
+            while time.monotonic() < until:
+                try:
+                    raw = original.read_bytes() if original.stat().st_size <= 20_000_000 else b""
+                    dimensions = jpeg_dimensions(raw)
+                    if dimensions:
+                        break
+                except OSError:
+                    pass
+                time.sleep(0.05)
+            else:
+                return 204, b""
+            if max(dimensions) > 640 or len(raw) > 180_000:
+                subprocess.run(["/usr/bin/sips", "-Z", "640", "-s", "format", "jpeg",
+                                "-s", "formatOptions", "60", str(original), "--out", str(resized)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=2)
+                raw = resized.read_bytes()
+            dimensions = jpeg_dimensions(raw)
+            if not dimensions or max(dimensions) > 640 or len(raw) > 250_000:
+                return 204, b""
+            PREVIEW_BYTES = raw
+            return 200, raw
+        except (OSError, subprocess.SubprocessError):
+            return 204, b""
+        finally:
+            original.unlink(missing_ok=True)
+            resized.unlink(missing_ok=True)
+    finally:
+        PREVIEW_LOCK.release()
+
 ACTIONS = {"state", "play", "pause", "seek", "skip", "volume", "mute", "next", "previous", "audio", "subtitle"}
 LOCAL_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","127.0.0.0/8","169.254.0.0/16"))
 
@@ -110,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             self.end_headers()
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -146,8 +224,17 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404, {"error":"Not found"})
 
     def do_POST(self):
-        if self.path != "/api" or not self.public() or self.headers.get("X-IINA-Remote") != "1":
+        if self.path not in ("/api", "/preview") or not self.public() or self.headers.get("X-IINA-Remote") != "1":
             return self.send(403, {"error":"Forbidden"})
+        if self.path == "/preview":
+            try:
+                session = self.read_body()["session"]
+                if not isinstance(session, str) or len(session) > 128:
+                    raise ValueError()
+            except (ValueError, TypeError, KeyError):
+                return self.send(400, {"error":"Invalid session"})
+            status, data = preview(session)
+            return self.send(status, data, "image/jpeg")
         try:
             req = self.read_body()
             if not isinstance(req, dict) or req.get("action") not in ACTIONS:
@@ -174,7 +261,16 @@ if __name__ == "__main__":
     server.timeout = 1
     print("HTTP ready on port", PORT, flush=True)
     try:
+        last_cleanup = 0
         while os.getppid() == PARENT and server_alive():
             server.handle_request()
+            if time.monotonic() - last_cleanup > 60:
+                last_cleanup = time.monotonic()
+                for path in ROOT.glob("lanremote-preview-*.jpg"):
+                    try:
+                        if time.time() - path.stat().st_mtime > 60:
+                            path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
     finally:
         server.server_close()

@@ -30,11 +30,12 @@ services, npm packages, iOS app or account are required at runtime.
 
 - Playback state, play/pause, seek slider, ±10 seconds.
 - Previous/next playlist item.
-- Volume slider and mute.
+- Full-width volume slider (uses IINA's configured maximum) and mute.
 - Audio track and subtitle picker; subtitles can be disabled.
 - Automatic retry and disabled controls when disconnected or no video is open.
 - The last focused or newly loaded IINA window is controlled. No window picker yet.
 - Home-screen icon; no service worker, no internet assets.
+- Small current video frame behind the title, refreshed at most every nine seconds while visible and moving. Captured by mpv on demand, resized to 640px using macOS sips, then deleted. No streaming or changes to screenshot preferences.
 
 ## Architecture
 
