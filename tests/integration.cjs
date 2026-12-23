@@ -34,10 +34,10 @@ const run=(file,iina)=>vm.runInNewContext(fs.readFileSync(path.join(src,file),"u
 async function waitFor(fn){for(let i=0;i<60;i++){if(await fn())return;await new Promise(r=>setTimeout(r,100))}throw Error("Timed out")}
 async function main(){
  run("global.js",globalAPI);run("main.js",mainAPI);
- await waitFor(async()=>{try{return (await fetch("http://127.0.0.1:8765/")).ok}catch{return false}});
- const endpoint="http://127.0.0.1:8765/api";
+ await waitFor(async()=>{try{return (await fetch("http://127.0.0.1:8989/")).ok}catch{return false}});
+ const endpoint="http://127.0.0.1:8989/api";
  const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json","X-IINA-Remote":"1",Origin:"http://evil.example"},body:'{"action":"state"}'});assert.equal(response.status,403);
- assert.equal((await fetch("http://127.0.0.1:8765/bridge/poll")).status,404);
+ assert.equal((await fetch("http://127.0.0.1:8989/bridge/poll")).status,404);
  assert.equal((await fetch(endpoint,{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:'{"action":"shell"}'})).status,400);
  const api=async(action,value,session,player,manual)=>await(await fetch(endpoint,{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:JSON.stringify({action,value,session,player,manual})})).json();
  assert.equal((await api("state")).state.active,false);
@@ -55,14 +55,14 @@ async function main(){
  assert.equal(trackReads,initialTrackReads,"Play/pause never enumerate tracks");
  console.log("Mock play+pause round trip (ms):",Date.now()-fastStarted);
  await new Promise(r=>setTimeout(r,550));
- const image=async session=>fetch("http://127.0.0.1:8765/preview",{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:JSON.stringify({session})});
+ const image=async session=>fetch("http://127.0.0.1:8989/preview",{method:"POST",headers:{"X-IINA-Remote":"1","Content-Type":"application/json"},body:JSON.stringify({session})});
  const first=await image(session);assert.equal(first.status,200);assert.equal(first.headers.get("Content-Type"),"image/jpeg");assert((await first.arrayBuffer()).byteLength>100);
  const second=await image(session);assert.equal(second.status,200);assert.equal(screenshots,1);
  await new Promise(r=>setTimeout(r,3100));
  const refreshed=await image(session);assert.equal(refreshed.status,200);assert.equal(screenshots,2);
  assert.equal((await image("invalid-session")).status,204);
  assert.equal((await api("preview",undefined,session)).error,"Invalid command");
- assert.equal((await fetch("http://127.0.0.1:8765/preview")).status,404);
+ assert.equal((await fetch("http://127.0.0.1:8989/preview")).status,404);
 
  const commands=[["fullscreen",true,()=>mainAPI.core.window.fullscreen===true],["fullscreen",false,()=>mainAPI.core.window.fullscreen===false],["pause",undefined,()=>props.pause===true],["play",undefined,()=>props.pause===false],["skip",10,()=>props["time-pos"]===130],["skip",-10,()=>props["time-pos"]===120],["seek",600,()=>props["time-pos"]===600],["volume",35,()=>props.volume===35],["mute",undefined,()=>props.mute===true],["audio",2,()=>audio.id===2],["subtitle",3,()=>subtitle.id===3],["subtitle",0,()=>subtitle.id===0],["next",undefined,()=>props["playlist-pos"]===2],["previous",undefined,()=>props["playlist-pos"]===1]];
  for(const [action,value,check] of commands){const result=await api(action,value,session);assert.equal(result.accepted,true,JSON.stringify(result));assert(check(),action)}
@@ -76,7 +76,7 @@ async function main(){
  events["iina.file-started"]();assert.equal((await api("state")).state.active,false);
  events["iina.file-loaded"]();
  const stale=await api("volume",90,session);assert(stale.error);assert.equal(props.volume,35);
- const html=await(await fetch("http://127.0.0.1:8765/")).text();
+ const html=await(await fetch("http://127.0.0.1:8989/")).text();
  assert(html.includes('id="fullscreen"'));assert(html.includes('id="seek"'));assert(html.includes('id="subtitle"'));
  const browserCode=html.match(/<script>([\s\S]*?)<\/script>/)[1];
  new vm.Script(browserCode);
@@ -98,7 +98,7 @@ async function main(){
 })()`,uiContext);
  const labels=vm.runInNewContext(browserCode.slice(browserCode.indexOf("const languageNames"),browserCode.indexOf("function format"))+"\n[trackLabel({id:2,title:'MTV / Weird Dub',lang:'rus',codec:'ac3'}),trackLabel({id:3,title:'Unpredictable title',lang:'custom-value'}),displayLanguage('eng')]");
  assert.equal(labels[0],"MTV / Weird Dub · Russian · ac3");assert.equal(labels[1],"Unpredictable title · custom-value");assert.equal(labels[2],"English");
- assert.equal((await fetch("http://127.0.0.1:8765/icon.png")).headers.get("Content-Type"),"image/png");
+ assert.equal((await fetch("http://127.0.0.1:8989/icon.png")).headers.get("Content-Type"),"image/png");
  const firstId=initial.player;
  const secondEvents={};
  let secondPaused=false, secondScreenshots=0;

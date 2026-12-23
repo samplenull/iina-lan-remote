@@ -19,12 +19,15 @@ services, npm packages, iOS app or account are required at runtime.
    Open LAN Remote and Start LAN Remote.
 4. On Terminal, print the URL with:
 
-       printf 'http://%s.local:8765/\n' "$(scutil --get LocalHostName)"
+       printf 'http://%s.local:8989/\n' "$(scutil --get LocalHostName)"
 
 5. On the iPhone, connected to the same LAN, open that URL with Safari. If
    Bonjour/mDNS fails, use the Mac's LAN IPv4 address instead (same port).
    In Safari, Share → Add to Home Screen. Allow local network access and
    incoming connections if macOS asks. Keep IINA running.
+
+**Upgrading from 0.1.9 or earlier:** the LAN port changed from 8765 to 8989.
+Reopen the remote at the new address and recreate any iPhone Home Screen shortcut.
 
 ## Features
 
@@ -51,14 +54,14 @@ mailbox on its own IINA timer while media is loading or loaded. This avoids the
 asynchronous JS-context bridge used by the experimental 0.1.1, which crashed
 in JavaScriptCore on one macOS 27.3 installation (the precise upstream cause
 is not proven). The browser polls only while visible. There is one LAN port
-(8765), no Node runtime or extra WebSocket port. The helper exits when its
+(8989), no Node runtime or extra WebSocket port. The helper exits when its
 IINA parent disappears or its server lease expires after 15 seconds.
 
 Security: the HTTP server binds IPv4 and accepts private, loopback, and link-local
 IPv4 clients only; Host and Origin checks plus a custom request header prevent
 ordinary cross-origin browser requests and arbitrary DNS names. There is no
 browser authentication or HTTPS. Anyone on an allowed local network can control
-playback. Do not expose port 8765 via port forwarding or a public tunnel. No raw
+playback. Do not expose port 8989 via port forwarding or a public tunnel. No raw
 mpv commands, file-opening endpoint, or directory access are exposed.
 
 ## Build / test

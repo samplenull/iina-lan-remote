@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 
 spec = importlib.util.spec_from_file_location("lanremote_server", Path(__file__).resolve().parents[1] / "src/server.py")
 server = importlib.util.module_from_spec(spec)
-with patch.object(sys, "argv", ["server.py", "8765", "test", "test-mac", "", ""]):
+with patch.object(sys, "argv", ["server.py", "8989", "test", "test-mac", "", ""]):
     spec.loader.exec_module(server)
 
 

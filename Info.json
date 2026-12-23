@@ -1,7 +1,7 @@
 {
   "name": "IINA LAN Remote",
   "identifier": "local.iina.lanremote",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "author": {
     "name": "IINA LAN Remote"
   },
@@ -12,5 +12,5 @@
     "file-system"
   ],
   "ghRepo": "samplenull/iina-lan-remote",
-  "ghVersion": 9
+  "ghVersion": 10
 }

@@ -1,6 +1,6 @@
 const { utils, file, console, menu } = iina;
 const assets = require("./assets.js");
-const PORT = 8765;
+const PORT = 8989;
 const root = "http://127.0.0.1:" + PORT;
 let running = false;
 let starting = false;
